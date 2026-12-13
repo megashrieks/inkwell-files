@@ -8908,7 +8908,10 @@ TEST(files_palette_selection_change_cancels) {
   EXPECT(wait_for([&] { return f.m.ops.len == 0; }));  // a Delete that ran would be done here
   EXPECT(exists(d.at("b.txt")));
   EXPECTF(find(f.m.status.str(), "did not run") >= 0, "status: %s", f.m.status.c_str());
-  EXPECT_EQ(f.rows().str(), "b.txt");
+  // On macOS, FSEvents (SinceNow) can flush a stale Added("a.txt") from make_files before
+  // delivering the real Removed("a.txt") from remove_tree above; wait until the removal settles.
+  EXPECT(wait_for([&] { return f.rows().str() == "b.txt"; }));
+  s.act();
   REQUIRE(palette_open(s));
   palette_search(s, "copy path");
   REQUIRE_EQ(palette_active(s).str(), "Copy path");
