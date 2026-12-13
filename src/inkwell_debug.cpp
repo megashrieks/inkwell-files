@@ -1,0 +1,70 @@
+// Debug and test Inkwell unity compilation unit for Inkwell Files.
+// Adds ui/testing.cpp (headless screenshot capture and test screen) and format/json.cpp
+// (dev benchmark reports and tests). Never linked into shipping Release binaries.
+// Keep OS headers last.
+#include "format/json.cpp"
+#include "gfx/raster.cpp"
+#include "gfx/stroke.cpp"
+#include "gfx/svg.cpp"
+#include "text/font.cpp"
+#include "text/fonts.cpp"
+#include "text/glyph_atlas.cpp"
+#include "text/linebreak.cpp"
+#include "text/bidi.cpp"
+#include "text/shape.cpp"
+#include "text/syntax.cpp"
+#include "text/text_layout.cpp"
+#include "text/boundaries.cpp"
+#include "text/text_block.cpp"
+#include "ui/theme.cpp"
+#include "ui/classes.cpp"
+#include "ui/cascade.cpp"
+#include "ui/layout.cpp"
+#include "ui/tree.cpp"
+#include "ui/paint.cpp"
+#include "ui/events.cpp"
+#include "ui/overlay.cpp"
+#include "ui/icons.cpp"
+#include "ui/anim.cpp"
+#include "ui/gesture.cpp"
+#include "ui/runtime.cpp"
+#include "ui/window.cpp"
+#include "ui/a11y.cpp"
+#include "ui/text_edit.cpp"
+#include "ui/text_input.cpp"
+#include "ui/static_selection.cpp"
+#include "ui/app_window.cpp"
+#include "ui/router.cpp"
+#include "ui/images.cpp"
+#include "ui/testing.cpp"
+#include "codec/inflate.cpp"
+#include "codec/deflate.cpp"
+#include "codec/png.cpp"
+#include "codec/jpeg.cpp"
+#include "codec/image.cpp"
+#include "ui/virtual_list.cpp"
+#include "gpu/gpu.cpp"
+#include "gpu/gpu_cpu.cpp"
+#include "gpu/render_thread.cpp"
+#include "gpu/surface.cpp"
+#if !IW_OS_MACOS
+#include "gpu/gpu_gl.cpp"
+#endif
+#include "base/base.cpp"
+#include "platform/fs.cpp"
+#ifdef IW_FILES_TESTS_BEFORE_PLATFORM
+#include IW_FILES_TESTS_BEFORE_PLATFORM
+#endif
+#if IW_OS_WINDOWS
+#include "gpu/gl_context_wgl.cpp"
+#include "gpu/gpu_d3d11.cpp"
+#include "platform/platform_win32.cpp"
+#include "ui/a11y_win32.cpp"
+#elif IW_OS_LINUX
+#include "gpu/gl_context_glx.cpp"
+#include "platform/platform_x11.cpp"
+#elif IW_OS_MACOS
+#include "gpu/gpu_metal.mm"
+#include "platform/platform_cocoa.mm"
+#endif
+#include "text/native_shape.cpp"

@@ -1,0 +1,176 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional tag name (e.g. v0.1.0) for dry-run or manual packaging'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            target: windows-x64
+            ext: zip
+          - os: ubuntu-24.04
+            target: linux-x64
+            ext: tar.gz
+          - os: macos-15
+            target: macos-arm64
+            ext: tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Determine release version
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="v0.0.0-dryrun"
+          fi
+          VER="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "IW_APP_VERSION=$VER" >> "$GITHUB_ENV"
+      - name: Read pinned INKWELL_REV
+        id: rev
+        shell: bash
+        run: |
+          sha=$(tr -d '\r\n' < INKWELL_REV)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Checkout private Inkwell dependency
+        uses: actions/checkout@v5
+        with:
+          repository: megashrieks/inkwell
+          ref: ${{ steps.rev.outputs.sha }}
+          path: deps/inkwell
+          ssh-key: ${{ secrets.INKWELL_DEPLOY_KEY }}
+      - name: Cache LLVM 23.1.7 (Windows)
+        if: matrix.os == 'windows-2025'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\clang+llvm-23.1.7-x86_64-pc-windows-msvc
+          key: llvm-23.1.7-windows-x64-v1
+      - name: Install LLVM 23.1.7 (Windows)
+        if: matrix.os == 'windows-2025'
+        shell: pwsh
+        run: |
+          $name = 'clang+llvm-23.1.7-x86_64-pc-windows-msvc'
+          $dir = Join-Path $env:RUNNER_TEMP $name
+          if (-not (Test-Path -LiteralPath (Join-Path $dir 'bin\clang-cl.exe'))) {
+            $archive = Join-Path $env:RUNNER_TEMP 'llvm.tar.xz'
+            curl.exe -fsSL -o $archive "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/$name.tar.xz"
+            & "$env:SystemRoot\System32\tar.exe" -xf $archive -C $env:RUNNER_TEMP
+            Remove-Item -LiteralPath $archive -Force
+          }
+          "IW_LLVM=$dir\bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Install clang 23 and X11/GL/Xvfb (Linux)
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo 'deb http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' | sudo tee /etc/apt/sources.list.d/llvm-23.list >/dev/null
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang-23 lld-23 libclang-rt-23-dev libx11-dev libxkbcommon-dev libegl-dev \
+            libgl-dev fonts-dejavu-core xvfb libgl1-mesa-dri
+      - name: Cache LLVM 23.1.5 (macOS)
+        if: matrix.os == 'macos-15'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/LLVM-23.1.5-macOS-ARM64
+          key: llvm-23.1.5-macos-arm64-v1
+      - name: Install LLVM 23.1.5 (macOS)
+        if: matrix.os == 'macos-15'
+        run: |
+          llvm="$RUNNER_TEMP/LLVM-23.1.5-macOS-ARM64"
+          if [ ! -x "$llvm/bin/clang++" ]; then
+            curl -fsSL https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/LLVM-23.1.5-macOS-ARM64.tar.xz | tar -xJ -C "$RUNNER_TEMP"
+          fi
+          echo "CXX=$llvm/bin/clang++" >> "$GITHUB_ENV"
+          echo "SDKROOT=$(xcrun --show-sdk-path)" >> "$GITHUB_ENV"
+      - name: Build, verify, and package (Windows)
+        if: matrix.os == 'windows-2025'
+        shell: pwsh
+        run: |
+          & $env:ComSpec /c "call .\build.bat release"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests\check_release_hygiene.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:ComSpec /c "call .\build.bat release tests"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $stage = "build\stage\inkwell-files-${{ steps.meta.outputs.version }}-windows-x64"
+          New-Item -ItemType Directory -Path $stage, "build\dist" -Force | Out-Null
+          Copy-Item build\release\files.exe "$stage\files.exe"
+          Copy-Item LICENSE "$stage\LICENSE"
+          Copy-Item README.md "$stage\README.md"
+          Compress-Archive -Path "$stage\*" -DestinationPath "build\dist\inkwell-files-${{ steps.meta.outputs.version }}-windows-x64.zip" -Force
+      - name: Build, verify, and package (Linux)
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          ./build.sh release
+          ./tests/check_release_hygiene.sh
+          xvfb-run -a ./build.sh release tests
+          name="inkwell-files-${{ steps.meta.outputs.version }}-linux-x64"
+          mkdir -p "build/stage/$name" build/dist
+          cp build/release/files "build/stage/$name/files"
+          cp LICENSE README.md "build/stage/$name/"
+          tar -czf "build/dist/$name.tar.gz" -C build/stage "$name"
+      - name: Build, verify, and package (macOS)
+        if: matrix.os == 'macos-15'
+        run: |
+          ./build.sh release
+          ./tests/check_release_hygiene.sh
+          ./build.sh release tests
+          name="inkwell-files-${{ steps.meta.outputs.version }}-macos-arm64"
+          mkdir -p "build/stage/$name" build/dist
+          cp build/release/files "build/stage/$name/files"
+          cp LICENSE README.md "build/stage/$name/"
+          tar -czf "build/dist/$name.tar.gz" -C build/stage "$name"
+      - name: Upload release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: build/dist/inkwell-files-${{ steps.meta.outputs.version }}-${{ matrix.target }}.${{ matrix.ext }}
+          if-no-files-found: error
+
+  publish:
+    runs-on: ubuntu-latest
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - name: Download all platform archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Generate SHA256SUMS.txt and create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          cd dist
+          LC_ALL=C sha256sum *.zip *.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "$TAG" \
+            --repo "${{ github.repository }}" \
+            --title "Inkwell Files $TAG" \
+            --generate-notes \
+            *.zip *.tar.gz SHA256SUMS.txt
