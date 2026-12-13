@@ -30,6 +30,7 @@
 namespace files {
 
 using namespace iw;
+using iw::Rect;  // Disambiguate from macOS MacTypes.h global ::Rect in unity test builds.
 
 constexpr u32 kNoRow = 0xFFFFFFFF;
 
