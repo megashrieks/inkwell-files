@@ -5083,6 +5083,47 @@ TEST(files_theme_state_contrast) {
   }
 }
 
+TEST(files_primary_button_follows_theme) {
+  FakeHost host;
+  Model m;
+  files::model_init(&m, host_of(&host));
+  Tab* tab = heap_new<Tab>();
+  m.tabs.push(tab);
+  FolderView* v = tab->view = heap_new<FolderView>();
+  v->m = &m;
+  v->tab = tab;
+  v->path.append("fixture");
+  v->phase = files::Phase::Done;
+
+  const ThemeRow* gold = theme_find("trench-gold");
+  REQUIRE(gold);
+  ContrastScreen s;
+  files::window_theme(s.rt.theme, *gold);
+  s.rt.theme.set_mode(ThemeMode::Light);
+  s.mount(files::FilesApp, files::FilesAppProps{&m, &s.rt});
+
+  Element* button = s.get_by_role(ui::testing::Role::Button, "New folder");
+  REQUIRE(button && !ui::testing::is_disabled(button));
+  s.unhover();
+  auto rest = s.read(button, "New folder");
+  s.check("gold light New folder at rest", button, "New folder");
+
+  s.hover(button);
+  REQUIRE(button->state & StateHover);
+  auto hovered = s.read(button, "New folder");
+  s.check("gold light New folder hovered", button, "New folder");
+  EXPECT(hovered.surface != rest.surface);
+  EXPECT(hovered.surface.r > hovered.surface.b);
+
+  Rect b = s.box(button);
+  s.pointer_down({(b.x0 + b.x1) * .5f, (b.y0 + b.y1) * .5f});
+  REQUIRE((button->state & (StateHover | StateActive)) == (StateHover | StateActive));
+  auto pressed = s.read(button, "New folder");
+  s.check("gold light New folder pressed", button, "New folder");
+  EXPECT(pressed.surface != hovered.surface);
+  EXPECT(pressed.surface.r > pressed.surface.b);
+}
+
 static Str thumbnail_png(u32 side, u32 palette) {
   const Color sky[] = {rgb(0x54aeb9), rgb(0xbf7697), rgb(0xe4aa51)};
   Array<u8> pixels;

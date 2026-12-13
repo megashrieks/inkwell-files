@@ -709,8 +709,8 @@ inline Node* Toolbar(Ui& ui) {
       "flex h-9 min-w-0 items-center gap-3", ui.c(PathBar),
       ui.el(Tag::Button,
             "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-none bg-primary px-3 text-sm font-semibold "
-            "text-primary-foreground outline-none transition-colors hover:bg-[#1d4ed8] active:bg-[#1e40af] "
-            "dark:hover:bg-primary/90 dark:active:bg-primary/80 "
+            "text-primary-foreground outline-none transition-colors "
+            "hover:bg-[color-mix(in_srgb,var(--primary),black_10%)] active:bg-[color-mix(in_srgb,var(--primary),black_20%)] "
             "focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-4",
             ui.icon("", icons::FolderPlus), "New folder")
           ->attr("title", "New folder (Ctrl+Shift+N)")
