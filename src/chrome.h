@@ -9,8 +9,8 @@
 namespace files {
 
 constexpr Str kIconButton =
-    "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors "
-    "outline-none hover:bg-primary/5 hover:text-primary-text active:bg-primary/10 focus-visible:ring-[3px] focus-visible:ring-ring/50 "
+    "inline-flex size-8 shrink-0 items-center justify-center rounded-none text-muted-foreground transition-colors "
+    "outline-none hover:bg-primary-text/10 hover:text-primary-text active:bg-primary-text/15 focus-visible:ring-1 focus-visible:ring-ring "
     "disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-4";
 
 // ---------------------------------------------------------------------------------------------
@@ -25,18 +25,18 @@ constexpr Str kIconButton =
 constexpr f32 kTabGap = 4;  // gap-1 between the tabs
 
 constexpr Str kTab =
-    "group/tab relative -mb-px flex h-8 w-56 min-w-28 shrink cursor-default items-center gap-2 rounded-t-lg border "
+    "group/tab relative -mb-px flex h-8 w-56 min-w-28 shrink cursor-default items-center gap-2 rounded-none border "
     "border-b-0 border-transparent px-2.5 text-sm text-muted-foreground outline-none select-none translate-x-(--x) "
-    "transition-transform duration-150 ease-out hover:bg-background/60 focus-visible:ring-[3px] "
-    "focus-visible:ring-ring/50 data-[active]:border-border "
+    "transition-transform duration-150 ease-out hover:bg-background/60 focus-visible:ring-1 "
+    "focus-visible:ring-ring data-[active]:border-border "
     "data-[active]:bg-background data-[active]:text-foreground";
 // While dragged: above its neighbors, following the pointer.
 constexpr Str kTabDragged =
-    "group/tab relative z-10 -mb-px flex h-8 w-56 min-w-28 shrink cursor-default items-center gap-2 rounded-t-lg border "
+    "group/tab relative z-10 -mb-px flex h-8 w-56 min-w-28 shrink cursor-default items-center gap-2 rounded-none border "
     "border-b-0 border-border bg-background px-2.5 text-sm text-foreground shadow-sm select-none translate-x-(--x)";
 constexpr Str kTabClose =
-    "ml-auto inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-0 "
-    "group-hover/tab:opacity-100 group-data-[active]/tab:opacity-100 hover:bg-accent hover:text-foreground "
+    "ml-auto inline-flex size-5 shrink-0 items-center justify-center rounded-none text-muted-foreground opacity-0 "
+    "group-hover/tab:opacity-100 group-data-[active]/tab:opacity-100 hover:bg-primary-text/10 hover:text-primary-text "
     "[&_svg]:size-3.5";
 
 inline u32 tab_index_of(Model* m, u32 id) {
@@ -295,8 +295,9 @@ inline Node* SiblingPopup(Ui& ui, const SiblingPopupProps& p) {
     options = VirtualList(ui, {
         .count = data->folders.len,
         .row = [data](Ui& ui, u32 i) {
-          return ui.div("flex h-7 items-center gap-2 px-2 text-sm data-[state=selected]:bg-accent "
-                        "hover:bg-accent [&_svg]:size-4", ui.icon("", icons::Folder),
+          return ui.div("flex h-7 items-center gap-2 rounded-none px-2 text-sm "
+                        "data-[state=selected]:bg-primary-text/10 data-[state=selected]:text-primary-text "
+                        "hover:bg-primary-text/10 hover:text-primary-text [&_svg]:size-4", ui.icon("", icons::Folder),
                         ui.text("truncate", data->folders[i]->name()))
               ->on_click([data, i](Event& e) { e.stop_propagation(); data->choose(i); });
         },
@@ -308,7 +309,7 @@ inline Node* SiblingPopup(Ui& ui, const SiblingPopupProps& p) {
                   phase.get() == Phase::Failed ? Str("Cannot list folders") : Str("No folders");
     options = ui.text("px-2 py-1 text-sm text-muted-foreground", message);
   }
-  Node* body = ui.div("w-56 border bg-popover p-1 text-popover-foreground shadow-md outline-none", options)
+  Node* body = ui.div("w-56 rounded-none border border-border bg-popover p-1 text-popover-foreground shadow-lg outline-none", options)
                    ->var("--choices-h", ui.fmt("%upx", min(8u, data->folders.len) * 28))
                    ->tab_index(-1)->ref(content);
   return ov::Portal(ui, {.slot = "sibling-folders"},
@@ -319,8 +320,8 @@ inline Node* SiblingPopup(Ui& ui, const SiblingPopupProps& p) {
 inline Node* SiblingButton(Ui& ui, const Crumb& crumb) {
   auto open = ui.use_state(false);
   auto trigger = ui.use_ref<Element*>(nullptr);
-  Node* button = ui.el(Tag::Button, "inline-flex size-5 shrink-0 items-center justify-center text-muted-foreground "
-                      "hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5",
+  Node* button = ui.el(Tag::Button, "inline-flex size-5 shrink-0 items-center justify-center rounded-none text-muted-foreground "
+                      "outline-none hover:bg-primary-text/10 hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-3.5",
                       ui.icon("", icons::ChevronDown))
                      ->aria("label", ui.fmt("Switch folder beside %.*s", (int)crumb.label.len(), crumb.label.ptr))
                      ->aria("haspopup", "listbox")->aria("expanded", open.get() ? Str("true") : Str("false"))
@@ -387,8 +388,8 @@ inline Node* AddressField(Ui& ui) {
     if (rt) text_field_select(&rt->text_input, el, 0, (u32)el->text.len());
   });
   return ui.el(Tag::Input,
-               "h-8 w-full min-w-0 rounded-md border border-ring bg-background px-2.5 text-sm outline-none ring-[3px] "
-               "ring-ring/30 selection:bg-sky-500/30")
+               "h-8 w-full min-w-0 rounded-none border border-ring bg-background px-2.5 text-sm outline-none ring-1 "
+               "ring-ring selection:bg-selection selection:text-selection-foreground")
       ->attr("type", "text")
       ->aria("label", "Address")
       ->value(m->address.text.str())
@@ -459,8 +460,8 @@ inline Node* PathBar(Ui& ui) {
     if (s) kids[k++] = separator();
     if (s == 1 && gap) {
       kids[k++] = ui.el(Tag::Button,
-                        "inline-flex h-8 shrink-0 items-center rounded-md px-1 text-xl leading-7 text-muted-foreground "
-                        "outline-none hover:text-primary-text",
+                        "inline-flex h-8 shrink-0 items-center rounded-none px-1 text-xl leading-7 text-muted-foreground "
+                        "outline-none hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring",
                         "...")
                       ->aria("label", "Show the full path")
                       ->tab_index(-1)
@@ -472,12 +473,12 @@ inline Node* PathBar(Ui& ui) {
     }
     Str target = crumbs[i].path;
     bool last = s + 1 == count;
-    Str classes = s == 0 ? Str("inline-flex h-8 min-w-0 shrink-0 items-center rounded-md px-1 text-xl leading-7 font-semibold "
-                               "text-primary-text outline-none hover:underline")
-                  : last ? Str("inline-flex h-8 min-w-0 shrink items-center rounded-md px-1 text-xl leading-7 text-foreground "
-                               "outline-none hover:text-primary-text")
-                         : Str("inline-flex h-8 min-w-0 shrink items-center rounded-md px-1 text-xl leading-7 "
-                               "text-muted-foreground outline-none hover:text-primary-text");
+    Str classes = s == 0 ? Str("inline-flex h-8 min-w-0 shrink-0 items-center rounded-none px-1 text-xl leading-7 font-semibold "
+                               "text-primary-text outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring")
+                  : last ? Str("inline-flex h-8 min-w-0 shrink items-center rounded-none px-1 text-xl leading-7 text-foreground "
+                               "outline-none hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring")
+                         : Str("inline-flex h-8 min-w-0 shrink items-center rounded-none px-1 text-xl leading-7 "
+                               "text-muted-foreground outline-none hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring");
     Node* crumb = ui.el(Tag::Button, classes, ui.text("truncate", crumbs[i].label))
                       ->tab_index(-1)
                       ->on_click([m, target](Event& e) {
@@ -493,8 +494,8 @@ inline Node* PathBar(Ui& ui) {
   }
   if (count)
     kids[k++] = ui.el(Tag::Button,
-                      "ml-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground "
-                      "outline-none hover:bg-primary/5 hover:text-primary-text [&_svg]:size-4",
+                      "ml-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-none text-muted-foreground "
+                      "outline-none hover:bg-primary-text/10 hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-4",
                       ui.icon("", icons::Ellipsis))
                     ->aria("label", "Folder actions")
                     ->tab_index(-1)
@@ -539,10 +540,10 @@ inline Node* FilterBox(Ui& ui) {
   return ui.div("relative flex w-72 min-w-0 shrink items-center",
                 ui.icon("pointer-events-none absolute left-2.5 size-4 text-muted-foreground", icons::Search),
                 ui.el(Tag::Input,
-                      "h-8 w-full min-w-0 rounded-md border border-transparent bg-transparent pr-7 pl-8 text-sm "
+                      "h-8 w-full min-w-0 rounded-none border border-transparent bg-transparent pr-7 pl-8 text-sm "
                       "transition-[color,border-color,box-shadow] outline-none placeholder:text-muted-foreground "
-                      "hover:border-input focus-visible:border-ring focus-visible:bg-card focus-visible:ring-[3px] "
-                      "focus-visible:ring-ring/30 selection:bg-primary/25")
+                      "hover:border-input focus-visible:border-ring focus-visible:bg-card focus-visible:ring-1 "
+                      "focus-visible:ring-ring selection:bg-selection selection:text-selection-foreground")
                     ->attr("type", "text")
                     ->placeholder(placeholder)
                     ->aria("label", "Filter")
@@ -566,8 +567,8 @@ inline Node* FilterBox(Ui& ui) {
                       }
                     }),
                 on ? ui.el(Tag::Button,
-                           "absolute right-1.5 inline-flex size-5 items-center justify-center rounded-sm text-muted-foreground "
-                           "hover:bg-primary/10 hover:text-primary-text [&_svg]:size-3.5",
+                           "absolute right-1.5 inline-flex size-5 items-center justify-center rounded-none text-muted-foreground "
+                           "hover:bg-primary-text/10 hover:text-primary-text [&_svg]:size-3.5",
                            ui.icon("", icons::X))
                          ->aria("label", "Clear filter")
                          ->tab_index(-1)
@@ -594,9 +595,9 @@ inline Str sort_name(fs::SortBy by) {
 
 constexpr Str kSortMenuW = "w-52";
 constexpr Str kGhostButton =
-    "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium text-muted-foreground "
-    "outline-none transition-colors hover:bg-primary/5 hover:text-primary-text active:bg-primary/10 "
-    "focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[state=open]:bg-primary/5 data-[state=open]:text-primary-text "
+    "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-none px-2.5 text-sm font-medium text-muted-foreground "
+    "outline-none transition-colors hover:bg-primary-text/10 hover:text-primary-text active:bg-primary-text/15 "
+    "focus-visible:ring-1 focus-visible:ring-ring data-[state=open]:bg-primary-text/10 data-[state=open]:text-primary-text "
     "[&_svg]:size-4 [&_svg]:shrink-0";
 
 inline Node* SortButton(Ui& ui) {
@@ -676,12 +677,12 @@ inline Node* SortButton(Ui& ui) {
 // stop, and its tooltip sits below it, clear of New folder.
 
 constexpr Str kToolbarToggleGroup =
-    "inline-flex shrink-0 items-center overflow-hidden rounded-md border bg-card "
-    "[&>*]:rounded-none [&>*:not(:first-child)]:border-l";
+    "inline-flex shrink-0 items-center overflow-hidden rounded-none border border-border bg-card "
+    "[&>*:not(:first-child)]:border-l";
 constexpr Str kToggleButton =
-    "inline-flex size-7 shrink-0 items-center justify-center text-muted-foreground outline-none "
-    "transition-colors hover:text-primary-text focus-visible:ring-[3px] focus-visible:ring-ring/50 "
-    "data-[state=on]:bg-primary/10 data-[state=on]:text-primary-text [&_svg]:size-4";
+    "inline-flex size-7 shrink-0 items-center justify-center rounded-none text-muted-foreground outline-none "
+    "transition-colors hover:bg-primary-text/10 hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring "
+    "data-[state=on]:bg-primary-text/15 data-[state=on]:text-primary-text [&_svg]:size-4";
 
 inline Node* Toolbar(Ui& ui) {
   Model* m = use_model(ui, ChangedNav | ChangedTabs | ChangedSettings);
@@ -707,10 +708,10 @@ inline Node* Toolbar(Ui& ui) {
   Node* title = ui.div(
       "flex h-9 min-w-0 items-center gap-3", ui.c(PathBar),
       ui.el(Tag::Button,
-            "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 bg-primary px-3 text-sm font-medium "
+            "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-none bg-primary px-3 text-sm font-semibold "
             "text-primary-foreground outline-none transition-colors hover:bg-[#1d4ed8] active:bg-[#1e40af] "
             "dark:hover:bg-primary/90 dark:active:bg-primary/80 "
-            "focus-visible:ring-[3px] focus-visible:ring-ring/50 [&_svg]:size-4",
+            "focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-4",
             ui.icon("", icons::FolderPlus), "New folder")
           ->attr("title", "New folder (Ctrl+Shift+N)")
           ->tab_index(-1)

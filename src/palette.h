@@ -637,7 +637,7 @@ inline Node* PaletteDialog(Ui& ui, const PaletteProps& p) {
                   ->on(EventType::FocusIn, paste.on_event)
                   ->on(EventType::KeyDown, paste.on_event);
   return ui.c(ov::Modal,
-              ov::ModalProps{.backdrop = "fixed inset-0 z-50 bg-black/50",
+              ov::ModalProps{.backdrop = "fixed inset-0 z-50 bg-black/40",
                              .backdrop_slot = "command-palette-overlay",
                              .portal = {.slot = "command-palette-portal"},
                              .layer = {.on_escape_key_down =

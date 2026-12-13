@@ -8,10 +8,10 @@
 namespace files {
 
 constexpr Str kSideItem =
-    "flex h-8 w-full min-w-0 shrink-0 cursor-default items-center gap-2.5 rounded-md px-2 text-left text-sm "
-    "text-sidebar-foreground outline-none transition-colors hover:bg-primary/5 hover:text-primary-text "
-    "focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[active]:bg-primary/10 data-[active]:font-medium "
-    "data-[active]:text-sidebar-foreground [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground "
+    "flex h-8 w-full min-w-0 shrink-0 cursor-default items-center gap-2.5 rounded-none px-2 text-left text-sm "
+    "text-sidebar-foreground outline-none transition-colors hover:bg-primary-text/10 hover:text-primary-text "
+    "focus-visible:ring-1 focus-visible:ring-ring data-[active]:bg-primary-text/10 data-[active]:font-medium "
+    "data-[active]:text-primary-text [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground "
     "hover:[&_svg]:text-primary-text data-[active]:[&_svg]:text-primary-text";
 constexpr Str kSideHeading = "flex h-7 items-center px-2 text-xs font-semibold text-muted-foreground";
 
@@ -167,8 +167,8 @@ inline Node* TreeRow(Ui& ui, const TreeRowProps& p) {
   // free, or another folder's (b deleted and c made: c in b's node). tree_toggle checks the serial.
   u64 id = p.node, serial = p.serial;
   Node* chevron = ui.el(Tag::Span,
-                        "inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground "
-                        "hover:bg-foreground/10 data-[leaf]:invisible [&_svg]:size-3.5 [&_svg]:transition-transform "
+                        "inline-flex size-4 shrink-0 items-center justify-center rounded-none text-muted-foreground "
+                        "hover:bg-primary-text/10 hover:text-primary-text data-[leaf]:invisible [&_svg]:size-3.5 [&_svg]:transition-transform "
                         "data-[expanded]:[&_svg]:rotate-90",
                         ui.icon("", icons::ChevronRight))
                       ->aria("label", p.expanded ? Str("Collapse") : Str("Expand"))
@@ -202,9 +202,9 @@ inline Node* FolderTree(Ui& ui) {
   StateHandle<bool> open = ui.use_state(false);
   if (!m->tree.len) return nullptr;
   Node* heading = ui.el(Tag::Button,
-                        "flex h-7 w-full items-center gap-1 px-2 text-left text-xs font-semibold text-muted-foreground "
-                        "outline-none transition-colors hover:text-foreground focus-visible:ring-[3px] "
-                        "focus-visible:ring-ring/50 [&_svg]:size-3.5 [&_svg]:transition-transform "
+                        "flex h-7 w-full items-center gap-1 rounded-none px-2 text-left text-xs font-semibold text-muted-foreground "
+                        "outline-none transition-colors hover:text-foreground focus-visible:ring-1 "
+                        "focus-visible:ring-ring [&_svg]:size-3.5 [&_svg]:transition-transform "
                         "data-[expanded]:[&_svg]:rotate-90",
                         ui.text("flex-1", "Folders"), ui.icon("", icons::ChevronRight))
                       ->aria("expanded", open.get() ? Str("true") : Str("false"))

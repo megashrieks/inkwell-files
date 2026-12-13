@@ -198,13 +198,13 @@ inline u32 grid_pointer_row(VirtualListHandle list, const Event& e) {
 // Cards
 
 constexpr Str kTile =
-    "relative flex h-[92px] min-w-0 flex-1 basis-0 cursor-default flex-col justify-between rounded-[4px] border "
-    "bg-card p-3 text-card-foreground shadow-xs select-none transition-colors hover:border-primary/40 data-[tagged]:py-2 "
-    "data-[state=selected]:border-primary data-[state=selected]:bg-primary/5 data-[cursor]:ring-2 "
-    "data-[cursor]:ring-ring/30 data-[drop]:border-primary data-[drop]:ring-2 data-[drop]:ring-primary/40";
-constexpr Str kTileIcon = "flex size-8 shrink-0 items-center justify-center rounded-md [&_svg]:size-4";
+    "relative flex h-[92px] min-w-0 flex-1 basis-0 cursor-default flex-col justify-between rounded-none border border-border "
+    "bg-card p-3 text-card-foreground select-none transition-colors hover:border-primary-text/50 data-[tagged]:py-2 "
+    "data-[state=selected]:border-primary-text data-[state=selected]:bg-primary-text/10 data-[cursor]:ring-1 "
+    "data-[cursor]:ring-ring data-[drop]:border-primary-text data-[drop]:ring-1 data-[drop]:ring-primary-text";
+constexpr Str kTileIcon = "flex size-8 shrink-0 items-center justify-center rounded-none [&_svg]:size-4";
 constexpr Str kPill =
-    "inline-flex h-5 shrink-0 items-center rounded-[4px] border px-1.5 text-[11px] leading-none font-medium";
+    "inline-flex h-5 shrink-0 items-center rounded-none border border-border px-1.5 text-[11px] leading-none font-medium";
 constexpr Str kPillMuted = "text-muted-foreground";
 
 // "PDF" for "report.pdf": the extension upper-cased, for a pill.
@@ -216,7 +216,7 @@ inline Str ext_label(Ui& ui, Str ext) {
 }
 
 constexpr Str kTagBadge =
-    "min-w-0 truncate rounded-[4px] border px-1 text-[11px] leading-4 font-medium focus-visible:ring-2 focus-visible:ring-ring";
+    "min-w-0 truncate rounded-none border border-border px-1 text-[11px] leading-4 font-medium focus-visible:ring-1 focus-visible:ring-ring";
 constexpr Str kTagTints[] = {"bg-red-500/10 text-red-700 dark:text-red-300", "bg-sky-500/10 text-sky-700 dark:text-sky-300",
                              "bg-teal-500/10 text-teal-700 dark:text-teal-300"};
 constexpr auto kTagBadges = class_literals::variants<kTagBadge, kTagTints>();
@@ -252,7 +252,7 @@ inline Node* file_art(Ui& ui, const FolderView* v, const fs::Entry* e, const Kin
     Str label = ext.len() == 3 || ext.len() == 4 ? ext_label(ui, ext) : Str();
     if (label == "PNG" || label == "JPG" || label == "JPEG") {
       Str path = ui.str(fs::path_join(scratch(), v->path.str(), e->name()));
-      return img(ui, preview ? Str("size-full object-contain") : cut ? Str("size-8 rounded-md object-cover opacity-50") : Str("size-8 rounded-md object-cover"), path)
+      return img(ui, preview ? Str("size-full object-contain") : cut ? Str("size-8 rounded-none object-cover opacity-50") : Str("size-8 rounded-none object-cover"), path)
           ->data("src-version", ui.fmt("%llu:%lld", (unsigned long long)e->size, (long long)e->modified));
     }
   }
@@ -390,15 +390,15 @@ inline Node* grid_empty(Ui& ui, Model* m, const FolderView* v) {
     create = true;
   }
   return ui.div("pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-6 pb-16",
-                ui.div("mb-3 flex size-14 items-center justify-center rounded-xl border bg-card text-primary-text shadow-xs "
+                ui.div("mb-3 flex size-14 items-center justify-center rounded-none border border-border bg-card text-primary-text "
                        "[&_svg]:size-6",
                        ui.icon("", icon)),
                 ui.text("text-base font-semibold", title),
                 ui.text("max-w-96 text-center text-sm text-muted-foreground", line),
                 create ? ui.el(Tag::Button,
-                               "pointer-events-auto mt-4 inline-flex h-8 items-center gap-2 rounded-md border bg-card px-3 "
-                               "text-sm font-medium shadow-xs outline-none transition-colors hover:border-primary/40 "
-                               "hover:text-primary-text focus-visible:ring-[3px] focus-visible:ring-ring/50 [&_svg]:size-4",
+                               "pointer-events-auto mt-4 inline-flex h-8 items-center gap-2 rounded-none border border-input bg-background px-3 "
+                               "text-sm font-semibold outline-none transition-colors hover:border-primary-text hover:bg-primary-text/10 "
+                               "hover:text-primary-text active:bg-primary-text/15 focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-4",
                                ui.icon("", icons::FolderPlus), "New folder")
                              ->tab_index(-1)
                              ->on_click([m] { new_folder(m); })
@@ -685,7 +685,7 @@ inline Node* PreviewPane(Ui& ui) {
           ->aria("label", "Hide preview")
           ->tab_index(-1)
           ->on_click([m] { set_preview(m, false); }));
-  Node* hero = ui.div(ui.fmt("flex h-36 shrink-0 items-center justify-center rounded-[4px] border %.*s [&_svg]:size-12",
+  Node* hero = ui.div(ui.fmt("flex h-36 shrink-0 items-center justify-center rounded-none border border-border %.*s [&_svg]:size-12",
                              (int)tint.tile.len(), tint.tile.ptr),
                       file_art(ui, v, e, tint, true));
   Node* name = ui.div("flex flex-col gap-1.5", ui.text("text-lg leading-6 font-semibold break-words", title),

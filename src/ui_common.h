@@ -107,7 +107,7 @@ struct KindTint {
 
 inline KindTint kind_tint(fs::FileKind k) {
   switch (k) {
-    case fs::FileKind::Folder: return {icons::Folder, "bg-primary/10 text-primary-text", "text-primary-text"};
+    case fs::FileKind::Folder: return {icons::Folder, "bg-primary-text/10 text-primary-text", "text-primary-text"};
     case fs::FileKind::Text: return {icons::FileText, "bg-zinc-500/10 text-zinc-500", "text-zinc-600 dark:text-zinc-300"};
     case fs::FileKind::Document: return {icons::FileText, "bg-sky-500/10 text-sky-600 dark:text-sky-400", "text-sky-700 dark:text-sky-300"};
     case fs::FileKind::Spreadsheet:
@@ -226,27 +226,27 @@ inline bool is_text_control(const Element* el) { return el && (el->tag == Tag::I
 
 // inkwell ui overlay classes (dialog, dropdown menu, context menu).
 constexpr Str kDialogOverlay =
-    "fixed inset-0 z-50 bg-black/50 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 "
+    "fixed inset-0 z-50 bg-black/40 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 "
     "data-[state=open]:animate-in data-[state=open]:fade-in-0";
 constexpr Str kDialogContent =
     "fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 "
-    "rounded-lg border bg-background p-6 shadow-lg duration-200 outline-none data-[state=closed]:animate-out "
+    "rounded-none border border-border bg-background p-6 text-sm shadow-lg duration-200 outline-none data-[state=closed]:animate-out "
     "data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in "
     "data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg";
-constexpr Str kDialogHeader = "flex flex-col gap-2 text-center sm:text-left";
+constexpr Str kDialogHeader = "flex flex-col gap-2 text-center sm:text-start";
 constexpr Str kDialogFooter = "flex flex-col-reverse gap-2 sm:flex-row sm:justify-end";
 constexpr Str kDialogTitle = "text-lg leading-none font-semibold";
 constexpr Str kDialogDescription = "text-sm text-muted-foreground";
 constexpr Str kMenuContent =
     "z-50 max-h-(--ui-context-menu-content-available-height) min-w-[8rem] "
-    "origin-(--ui-context-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border "
-    "bg-popover p-1 text-popover-foreground shadow-md data-[state=closed]:animate-out data-[state=closed]:fade-out-0 "
+    "origin-(--ui-context-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-none border "
+    "border-border bg-popover p-1 text-popover-foreground shadow-lg data-[state=closed]:animate-out data-[state=closed]:fade-out-0 "
     "data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95";
 constexpr Str kMenuItem =
-    "relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none "
-    "focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 "
+    "relative flex cursor-default items-center gap-2 rounded-none px-2 py-1.5 text-sm outline-hidden select-none "
+    "focus:bg-primary-text/10 focus:text-primary-text data-[disabled]:pointer-events-none data-[disabled]:opacity-50 "
     "data-[inset]:pl-8 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 "
-    "data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 "
+    "data-[variant=destructive]:focus:text-destructive "
     "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 "
     "[&_svg:not([class*='text-'])]:text-muted-foreground data-[variant=destructive]:*:[svg]:text-destructive!";
 constexpr Str kMenuWide = "w-60";

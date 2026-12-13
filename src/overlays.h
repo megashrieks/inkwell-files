@@ -179,7 +179,7 @@ inline Node* ContextMenu(Ui& ui) {
 
 constexpr Str kAlertContent =
     "fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 "
-    "rounded-lg border bg-background p-6 shadow-lg duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 "
+    "rounded-none border border-border bg-card p-6 text-sm shadow-lg duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 "
     "data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 "
     "sm:max-w-lg";
 
@@ -288,7 +288,7 @@ inline Node* ConflictDialog(Ui& ui) {
   auto side = [&](Str label, const fs::Entry& e, Str path) {
     Str size = e.is_dir() ? Str("folder") : ui.str(format_size(scratch(), e.size));
     Str folder = fs::path_name(fs::path_parent(path));
-    return ui.div("flex min-w-0 flex-col gap-0.5 rounded-md border p-3", ui.text("text-xs font-medium text-muted-foreground", label),
+    return ui.div("flex min-w-0 flex-col gap-0.5 rounded-none border border-border p-3", ui.text("text-xs font-medium text-muted-foreground", label),
                   ui.text("truncate text-sm", folder)->attr("title", fs::path_parent(path)),
                   ui.text("text-xs text-muted-foreground tabular-nums",
                           ui.fmt("%.*s, modified %.*s", (int)size.len(), size.ptr, (int)format_time(scratch(), e.modified).len(),
