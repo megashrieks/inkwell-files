@@ -33,6 +33,8 @@ $forbidden = @(
     '--bench-folder',
     '--fresh',
     '--cpu',
+    '--theme',
+    '--mode',
     'IW_FILES_CAPTURE_ONLY_V1',
     'capture-only',
     'build\debug\',
@@ -124,17 +126,28 @@ try {
         throw "--version output unexpected: '$verOut'"
     }
 
-    # 4. --help must exit 0, list --theme and --mode, and never mention --screenshot or --bench.
+    # 4. --help must exit 0, list --system-title-bar, and never mention dev/debug flags.
     $r = Invoke-Release '--help'
     if ($r.ExitCode -ne 0) {
         throw "--help exited $($r.ExitCode), expected 0 (stderr: $($r.Stderr))"
     }
     $helpOut = $r.Stdout + $r.Stderr
-    if ($helpOut -notmatch '--theme' -or $helpOut -notmatch '--mode') {
-        throw "--help output missing --theme or --mode: $helpOut"
+    if ($helpOut -notmatch '--system-title-bar') {
+        throw "--help output missing --system-title-bar: $helpOut"
     }
-    if ($helpOut -match '--screenshot|--bench|capture-only') {
+    if ($helpOut -match '--theme|--mode|--screenshot|--bench|capture-only') {
         throw "--help output leaked dev/debug flags: $helpOut"
+    }
+
+    # 5. --theme and --mode must exit 2 as unknown options in Release.
+    foreach ($flag in @('--theme', '--mode')) {
+        $r = Invoke-Release "$flag blue"
+        if ($r.ExitCode -ne 2) {
+            throw "$flag exited $($r.ExitCode), expected 2 (stderr: $($r.Stderr))"
+        }
+        if ($r.Stderr -notmatch "unknown option:\s+$flag") {
+            throw "$flag stderr missing clean unknown option message: $($r.Stderr)"
+        }
     }
 
     Write-Output "Release hygiene PASSED: $($item.FullName) ($($item.Length) bytes, version: $verOut)"

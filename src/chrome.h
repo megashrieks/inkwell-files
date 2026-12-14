@@ -148,6 +148,9 @@ inline Node* FileTab(Ui& ui, const FileTabProps& p) {
   return drag.bind(n);
 }
 
+// The title bar: the tab strip, new-tab button, drag gap, and Theme button (before the window
+// caption controls). The Theme button opens the theme dialog, as the palette's "Change theme"
+// does; it is a Tab stop, stays reachable with --system-title-bar, and does not drag the window.
 inline Node* TabBar(Ui& ui) {
   Model* m = use_model(ui, ChangedTabs | ChangedTabOrder | ChangedNav);
   Node** tabs = ui.alloc<Node*>(m->tabs.len);
@@ -170,6 +173,12 @@ inline Node* TabBar(Ui& ui) {
                     String p(t ? tab_path(t) : Str());
                     tab_open(m, p.str());
                   });
+  Node* theme = ui.c(Tooltip, TooltipProps{},
+                     ui.c(TooltipTrigger, TooltipTriggerProps{},
+                          ui.el(Tag::Button, kIconButton, ui.icon("", icons::Palette))
+                              ->aria("label", "Theme")
+                              ->on_click([m] { show_theme(m); })),
+                     ui.c(TooltipContent, TooltipContentProps{.side = SideBottom}, ui.el(Tag::P, "", "Theme")));
   return ui.c(TitleBar, TitleBarProps{.classes = "h-10 items-end gap-1 bg-muted/60 ps-2"},
               ui.div("-mb-px flex min-w-0 shrink items-end gap-1 overflow-x-auto overflow-y-hidden pb-px scrollbar-none",
                      Slice<Node*>(tabs, m->tabs.len))
@@ -182,7 +191,8 @@ inline Node* TabBar(Ui& ui) {
                            e.prevent_default();
                        }),
               ui.div("flex h-9 shrink-0 items-center pb-1", add),
-              ui.div("h-full min-w-12 flex-1")->test_id("titlebar-gap"));
+              ui.div("h-full min-w-12 flex-1")->test_id("titlebar-gap"),
+              ui.div("flex h-full shrink-0 items-center pe-1", theme));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -672,9 +682,7 @@ inline Node* SortButton(Ui& ui) {
 
 // ---------------------------------------------------------------------------------------------
 // The header: the breadcrumb title and the new folder button, then the toolbar (history, search,
-// sorting, the grid and list views, the preview pane, refresh, the theme). The Theme button opens the
-// theme dialog, as the palette's "Change theme" does; unlike Back, Forward, Up and Refresh it is a Tab
-// stop, and its tooltip sits below it, clear of New folder.
+// sorting, the grid and list views, the preview pane, refresh).
 
 constexpr Str kToolbarToggleGroup =
     "inline-flex shrink-0 items-center overflow-hidden rounded-none border border-border bg-card "
@@ -720,12 +728,6 @@ inline Node* Toolbar(Ui& ui) {
       ui.div("flex h-8 min-w-0 flex-1 basis-56 items-center gap-0.5", button(icons::ArrowLeft, "Back", back, [m] { go_back(m); }),
              button(icons::ArrowRight, "Forward", fwd, [m] { go_forward(m); }),
              button(icons::ArrowUp, "Up", up, [m] { go_up(m); }), divider, ui.c(FilterBox));
-  Node* theme = ui.c(Tooltip, TooltipProps{},
-                     ui.c(TooltipTrigger, TooltipTriggerProps{},
-                          ui.el(Tag::Button, kIconButton, ui.icon("", icons::Palette))
-                              ->aria("label", "Theme")
-                              ->on_click([m] { show_theme(m); })),
-                     ui.c(TooltipContent, TooltipContentProps{.side = SideBottom}, ui.el(Tag::P, "", "Theme")));
   Node* actions =
       ui.div("ml-auto flex h-8 shrink-0 items-center gap-0.5",
              toggle(icons::Clock, "Newest first", newest, [m] {
@@ -742,8 +744,7 @@ inline Node* Toolbar(Ui& ui) {
              ui.div("w-1 shrink-0"),
              ui.div(kToolbarToggleGroup,
                     toggle(icons::PanelRight, "Preview pane", preview, [m] { set_preview(m, !m->settings.preview); })),
-             button(icons::RefreshCw, "Refresh", v != nullptr, [m] { refresh(m); }),
-             ui.div("mx-1.5 h-5 w-px shrink-0 bg-border"), theme);
+             button(icons::RefreshCw, "Refresh", v != nullptr, [m] { refresh(m); }));
   Node* tools = ui.div("flex min-w-0 flex-wrap items-center gap-1", navigation, actions)->role("toolbar");
   return ui.el(Tag::Header, "flex shrink-0 flex-col gap-2.5 border-b px-3 pt-4 pb-3 lg:px-6", title, tools);
 }
