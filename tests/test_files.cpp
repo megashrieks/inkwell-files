@@ -7246,11 +7246,15 @@ TEST(files_ui_tabs_in_the_title_bar) {
   EXPECT(s.hit_area(center_of(s, s.get_by_role(Role::Button, "Maximize"))) == HitArea::Maximize);
   EXPECT(s.hit_area(center_of(s, tabs[0])) == HitArea::Client);
   EXPECT(s.hit_area(center_of(s, s.get_by_role(Role::Button, "New tab"))) == HitArea::Client);
+  Element* theme = s.get_by_role(Role::Button, "Theme");
+  REQUIRE(theme);
+  EXPECT(s.hit_area(center_of(s, theme)) == HitArea::Client);
   EXPECT(s.hit_area(center_of(s, s.get_by_test_id("titlebar-gap"))) == HitArea::Caption);
   EXPECT(s.hit_area({s.box(tabs[0]).x0 + 4, 2}) == HitArea::Caption);  // above the tabs
   EXPECT(s.hit_area(center_of(s, file_list(s))) == HitArea::Client);
-  // The tabs leave the window buttons their room.
-  EXPECT(s.box(s.get_by_test_id("titlebar-gap")).x1 <= s.box(s.get_by_role(Role::Button, "Minimize")).x0);
+  // The tabs and titlebar gap sit before the Theme button, which leaves the window buttons their room.
+  EXPECT(s.box(s.get_by_test_id("titlebar-gap")).x1 <= s.box(theme).x0);
+  EXPECT(s.box(theme).x1 <= s.box(s.get_by_role(Role::Button, "Minimize")).x0);
 
   // A click activates a tab.
   s.click(tabs[0]);
@@ -8699,10 +8703,10 @@ TEST(files_theme_dialog_notifies_settings) {
   s.ui.unmount();
 }
 
-// The toolbar's Theme button opens the same theme dialog: on a click, and on Enter or Space once Tab
-// reaches it from the preview pane's toggle (Refresh, between them, is not a Tab stop). Hovering it
-// shows the tooltip "Theme" below it, clear of New folder above.
-TEST(files_toolbar_theme_button) {
+// The title bar's Theme button sits after titlebar-gap and before the window caption controls in
+// custom title bar mode, stays reachable in system title bar mode, does not trigger window drag,
+// and opens the theme dialog on click or keyboard activation (Tab from the active tab, Enter/Space).
+TEST(files_titlebar_theme_button) {
   Fixture f;
   ArenaScope scope(scratch());
   TempDir d("files-ui-theme-button");
@@ -8715,12 +8719,27 @@ TEST(files_toolbar_theme_button) {
   s.on_error = [](const char* msg) { test::fail(__FILE__, __LINE__, "%s", msg); };
   g_ui_rt = &s.rt;
   files::window_theme(s.rt.theme);
+  s.window_frame({.title_bar = platform::TitleBar::Custom, .active = true});
   s.mount(FilesPage);
   s.act();
+  using platform::HitArea;
   using ui::testing::Role;
-  auto button = [&] { return s.within(s.get_by_role(Role::Toolbar)).query_by_role(Role::Button, "Theme"); };
+  auto in_titlebar = [](Element* el) {
+    for (Element* p = el; p; p = p->parent)
+      if (const Attr* a = find_attr(p, "data-slot"); a && a->value == "titlebar") return true;
+    return false;
+  };
+  auto button = [&] { return s.query_by_role(Role::Button, "Theme"); };
   auto dialog = [&] { return s.query_by_test_id("theme-dialog"); };
   REQUIRE(button());
+  EXPECT(in_titlebar(button()));
+  EXPECT(s.within(s.get_by_role(Role::Toolbar)).query_by_role(Role::Button, "Theme") == nullptr);
+  Element* gap = s.get_by_test_id("titlebar-gap");
+  Element* min_btn = s.get_by_role(Role::Button, "Minimize");
+  EXPECT(s.box(gap).x1 <= s.box(button()).x0);
+  EXPECT(s.box(button()).x1 <= s.box(min_btn).x0);
+  EXPECT(s.hit_area(center_of(s, gap)) == HitArea::Caption);
+  EXPECT(s.hit_area(center_of(s, button())) == HitArea::Client);
 
   s.hover(button());
   s.advance(1);
@@ -8737,10 +8756,13 @@ TEST(files_toolbar_theme_button) {
   EXPECT(!dialog());
   EXPECT(s.doc.focus == file_list(s));
 
+  // Keyboard access: Tab from the active tab reaches the title-bar Theme button.
   const platform::Key keys[] = {platform::Key::Enter, platform::Key::Space};
   for (platform::Key k : keys) {
     s.unhover();
-    s.focus(s.get_by_role(Role::Button, "Preview pane"));
+    Array<Element*> tabs = s.get_all_by_role(Role::Tab);
+    REQUIRE(tabs.len > 0);
+    s.focus(tabs[0]);
     s.tab();
     EXPECT(s.doc.focus == button());
     s.key(k);
@@ -8748,6 +8770,17 @@ TEST(files_toolbar_theme_button) {
     s.key(platform::Key::Escape);
     EXPECT(!dialog());
   }
+
+  // System title bar mode (--system-title-bar): Theme button stays reachable in the tab strip bar.
+  s.window_frame({.title_bar = platform::TitleBar::System, .active = true});
+  REQUIRE(button());
+  EXPECT(in_titlebar(button()));
+  EXPECT(s.query_by_role(Role::Button, "Minimize") == nullptr);
+  EXPECT(s.hit_area(center_of(s, button())) == HitArea::Client);
+  s.click(button());
+  REQUIRE(dialog());
+  s.key(platform::Key::Escape);
+  EXPECT(!dialog());
   s.ui.unmount();
 }
 

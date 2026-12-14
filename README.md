@@ -40,8 +40,6 @@ files [options] [folder]
 Options:
 
 - `[folder]` : Folder to open on startup (defaults to the last opened folder, or your home folder).
-- `--theme ID` : Override the theme for this session without modifying saved settings (for example `blue` or `graphite-lime`).
-- `--mode light|dark|system` : Override the color mode for this session.
 - `--system-title-bar` : Use the operating system title bar instead of the integrated tab bar.
 - `-h`, `--help` : Print usage information and exit.
 - `-v`, `--version` : Print version information and exit.

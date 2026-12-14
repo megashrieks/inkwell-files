@@ -37,6 +37,8 @@ check_forbidden '--bench'
 check_forbidden '--bench-folder'
 check_forbidden '--fresh'
 check_forbidden '--cpu'
+check_forbidden '--theme'
+check_forbidden '--mode'
 check_forbidden 'IW_FILES_CAPTURE_ONLY_V1'
 check_forbidden 'capture-only'
 check_forbidden 'build\debug\'
@@ -113,7 +115,7 @@ case "$VER" in
     ;;
 esac
 
-# 4. --help must exit 0, list --theme and --mode, and never mention --screenshot or --bench.
+# 4. --help must exit 0, list --system-title-bar, and never mention dev/debug flags.
 RC=0
 HOME="$WORK/unused-profile" "$BIN" --help >"$WORK/help.out" 2>"$WORK/help.err" || RC=$?
 if [ "$RC" -ne 0 ]; then
@@ -122,15 +124,31 @@ if [ "$RC" -ne 0 ]; then
   exit 1
 fi
 cat "$WORK/help.out" "$WORK/help.err" > "$WORK/help.all"
-if ! grep -q -- '--theme' "$WORK/help.all" || ! grep -q -- '--mode' "$WORK/help.all"; then
-  echo "error: --help output missing --theme or --mode:" >&2
+if ! grep -q -- '--system-title-bar' "$WORK/help.all"; then
+  echo "error: --help output missing --system-title-bar:" >&2
   cat "$WORK/help.all" >&2
   exit 1
 fi
-if grep -qE -- '--screenshot|--bench|capture-only' "$WORK/help.all"; then
+if grep -qE -- '--theme|--mode|--screenshot|--bench|capture-only' "$WORK/help.all"; then
   echo "error: --help output leaked dev/debug flags:" >&2
   cat "$WORK/help.all" >&2
   exit 1
 fi
+
+# 5. --theme and --mode must exit 2 as unknown options in Release.
+for flag in --theme --mode; do
+  RC=0
+  HOME="$WORK/unused-profile" "$BIN" "$flag" blue >"$WORK/flag.out" 2>"$WORK/flag.err" || RC=$?
+  if [ "$RC" -ne 2 ]; then
+    echo "error: $flag exited $RC, expected 2" >&2
+    cat "$WORK/flag.err" >&2
+    exit 1
+  fi
+  if ! grep -q "unknown option: $flag" "$WORK/flag.err"; then
+    echo "error: $flag stderr missing unknown option message:" >&2
+    cat "$WORK/flag.err" >&2
+    exit 1
+  fi
+done
 
 echo "Release hygiene PASSED: $BIN ($SIZE bytes, version: $VER)"

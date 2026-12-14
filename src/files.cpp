@@ -6,15 +6,12 @@
 //                              Keyboard first: arrows, Enter, Backspace,
 //                              F2, Delete, Ctrl+C/X/V, Ctrl+T/W/Tab, Alt+Left/Right/Up, Ctrl+L, Ctrl+F,
 //                              Ctrl+K the command palette.
-//   --theme ID                 This run's theme, over the saved one and not saved: an id such as
-//                              blue or graphite-lime (the palette's Change theme picks and saves one)
-//   --mode light|dark|system   This run's mode, over the saved one and not saved
 //   --system-title-bar         The system's title bar (the tabs in a row below it), not the app's
 //   -h, --help                 Show usage and exit
 //   -v, --version              Show version and exit
 //
-// Dev/debug builds (IW_DEV=1 / IW_DEBUG=1) also support --bench, --bench-folder, --fresh, --cpu,
-// and --screenshot list|grid|empty|palette|theme OUT.png [options].
+// Dev/debug builds (IW_DEV=1 / IW_DEBUG=1) also support --theme ID, --mode light|dark|system,
+// --bench, --bench-folder, --fresh, --cpu, and --screenshot list|grid|empty|palette|theme OUT.png [options].
 //
 // Startup: the initial folder is listed on a worker before the window exists (fs::list), and the
 // first frame (drawn by the CPU rasterizer while the GPU starts) waits for its rows a little, so the
@@ -41,8 +38,8 @@
 #include "files_app.h"
 #if IW_DEV
 #include "bench_run.h"
-#endif
 #include "theme_flags.h"
+#endif
 #if IW_DEBUG
 #include "screenshot.h"
 #endif
@@ -189,8 +186,10 @@ static void print_usage(FILE* out) {
           "Usage: files [options] [folder]\n"
           "\n"
           "Options:\n"
+#if IW_DEV
           "  --theme ID                Override the theme for this session (e.g. blue, graphite-lime)\n"
           "  --mode light|dark|system  Override the color mode for this session\n"
+#endif
           "  --system-title-bar        Use the operating system title bar\n"
           "  -h, --help                Show this help message and exit\n"
           "  -v, --version             Show version information and exit\n");
@@ -308,10 +307,12 @@ int main(int argc, char** argv) {
 #endif
   const char* folder_arg = nullptr;
   bool system_title_bar = false;
+#if IW_DEV
   // This run's look (--theme, --mode): over the settings' and not saved.
   const ThemeRow* theme_flag = nullptr;
   ThemeMode mode_flag = ThemeMode::System;
   bool has_mode = false;
+#endif
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
       print_usage(stdout);
@@ -341,10 +342,6 @@ int main(int argc, char** argv) {
       bench_folder = argv[++i];
     } else if (strcmp(argv[i], "--cpu") == 0) {
       cpu_only = true;
-    }
-#endif
-    else if (strcmp(argv[i], "--system-title-bar") == 0) {
-      system_title_bar = true;
     } else if (strcmp(argv[i], "--theme") == 0) {
       if (i + 1 >= argc) {
         fprintf(stderr, "files: --theme requires a value\n");
@@ -373,6 +370,10 @@ int main(int argc, char** argv) {
         fflush(stderr);
         return 2;
       }
+    }
+#endif
+    else if (strcmp(argv[i], "--system-title-bar") == 0) {
+      system_title_bar = true;
     } else if (strcmp(argv[i], "--") == 0) {
       if (i + 1 < argc) folder_arg = argv[++i];
       break;
@@ -445,8 +446,13 @@ int main(int argc, char** argv) {
   // The look before the window exists, so it clears to the theme's background until its first
   // frame (Graphite Lime: #191A1B, not a white flash).
   app->rt.set_system_theme(pf::system_theme());
+#if IW_DEV
   window_theme(app->rt.theme, theme_flag ? *theme_flag : *m->settings.theme);
   app->rt.theme.set_mode(has_mode ? mode_flag : m->settings.mode);
+#else
+  window_theme(app->rt.theme, *m->settings.theme);
+  app->rt.theme.set_mode(m->settings.mode);
+#endif
   gpu::SurfaceOptions so;
 #if IW_DEV
   so.gpu = cpu_only ? gpu::SurfaceGpu::None : gpu::SurfaceGpu::Auto;
