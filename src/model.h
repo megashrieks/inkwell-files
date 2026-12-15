@@ -24,7 +24,6 @@
 #include "base/base.h"
 #include "platform/fs.h"
 #include "platform/platform.h"
-#include "tags.h"
 #include "ui/runtime.h"  // the settings' theme and mode (ui::ThemeRow, ui::ThemeMode)
 
 namespace files {
@@ -52,6 +51,7 @@ enum Changed : u32 {
   ChangedMenu = 1u << 13,      // the context menu
   ChangedFocus = 1u << 14,     // the list or the filter should take the keyboard focus
   ChangedTabOrder = 1u << 15,  // the tabs' order only (a move): the views and their rows are as they were
+  ChangedBookmarks = 1u << 16, // the sidebar's bookmarks
   ChangedAll = 0xFFFFFFFFu,
 };
 
@@ -63,7 +63,7 @@ struct Host {
   // The clock (time_ns).
   Fn<u64()> now;
   // Runs task once on the UI thread about delay_ns from now (the window's timers). Unset: the
-  // settings and the tags are saved only by persist_now.
+  // settings are saved only by persist_now.
   Fn<void(u64 delay_ns, Fn<void()> task)> post_after;
   // Opens a file with its default app (no waiting). False: nothing could be started.
   Fn<bool(Str path)> open;
@@ -402,12 +402,14 @@ struct Edit {
   u32 view_id = 0;  // rename: the view whose cursor row it renames
 };
 
-// The context menu: where it opened, and whether over a tab (its id), a row or the folder's background.
+// The context menu: where it opened, and whether over a tab (its id), a sidebar bookmark, a row or
+// the folder's background.
 struct MenuState {
   bool open = false;
   V2 pos;
   bool on_row = false;
   u32 tab_id = 0;  // 0: not over a tab
+  String bookmark_path;  // non-empty: over a sidebar bookmark
   bool can_paste = false;  // the clipboard offered files when it opened
 };
 
@@ -418,13 +420,11 @@ struct Subscriber {
 };
 
 struct SaveJob;
-struct TagOpen;
-struct TagPending;
 
 // The saves while the app runs (persist_start): about a second after the last change to the
-// settings or the tags, one save at a time on a worker.
+// settings, one save at a time on a worker.
 struct Persist {
-  String settings_file;  // empty: no settings file (the tags still save)
+  String settings_file;  // empty: no settings file
   // Where the window is, for the settings (SavedState's fields): the app updates them on close
   // and when the session ends.
   i32 window[4] = {0, 0, 0, 0};
@@ -442,13 +442,11 @@ struct Persist {
 };
 
 struct Model {
-  TagStore tags;
-  TagOpen* tag_open = nullptr;     // tags.db opening on its worker (tags_open_start)
-  Array<TagPending*> tag_pending;  // the tag clicks and operation results waiting for it, in order
   Host host;
   Settings settings;
   Persist persist;
   Array<FolderSort> folder_sorts;
+  Array<String> bookmarks;
   Array<MovedSort> moved_sorts;
   u64 sort_sequence = 0;
   Array<FolderView*> closing_sorts;  // closed before a user choice received its listing identity
@@ -648,7 +646,6 @@ void set_sort(Model* m, fs::SortBy by, bool descending);
 // A click on a column header: sorts by it, or flips the direction when it already does.
 void sort_by_column(Model* m, Column c);
 void set_filter(Model* m, Str text);
-void toggle_tag(Model* m, Str path, u32 tag);
 void set_fuzzy(Model* m, bool on);
 void set_show_hidden(Model* m, bool on);
 void set_column_width(Model* m, Column c, f32 w);
@@ -759,6 +756,8 @@ void close_dialog(Model* m);
 void menu_open(Model* m, V2 pos, bool on_row);
 // The tab menu at pos: new, duplicate, close, close the others, close the ones to the right.
 void menu_open_tab(Model* m, V2 pos, u32 tab_id);
+// The sidebar bookmark menu at pos: open, open in new tab, reorder, remove.
+void menu_open_bookmark(Model* m, V2 pos, Str path);
 void menu_close(Model* m);
 // Asks the UI to move the keyboard focus to the list, or to the filter.
 void focus_list(Model* m);
@@ -793,12 +792,21 @@ void set_volumes(Model* m, Slice<const fs::Volume> vols);
 // nothing toggles.
 void tree_toggle(Model* m, u32 node, u32 serial);
 
+// Bookmarks: user-pinned folders shown in the sidebar and persisted in settings.txt.
+i32 bookmark_index(const Model* m, Str path);
+bool is_bookmarked(const Model* m, Str path);
+bool bookmark_add(Model* m, Str path);
+bool bookmark_remove(Model* m, Str path);
+bool bookmark_toggle(Model* m, Str path);
+bool bookmark_move(Model* m, u32 from, u32 to);
+
 // ---------------------------------------------------------------------------------------------
 // Settings: key=value lines.
 
 struct SavedState {
   Settings settings;
   Array<FolderSort> folder_sorts;
+  Array<String> bookmarks;
   String folder;
   // Windows: the window's normal frame (x, y, width, height in workspace px, platform::window_placement)
   // and whether it was maximized. Every platform: the client area's size (logical px; 0: none saved).
@@ -810,22 +818,15 @@ struct SavedState {
 bool settings_load(Str path, SavedState* out);
 bool settings_save(Str path, const SavedState& s);
 
-// Saves while the app runs. From now on a change to the settings, the folder shown or the tags
-// is written about a second after the last one (Host::post_after), on a worker: tag 50 photos
-// and leave the window open, and tags.db holds them a second after the last click. A settings
-// text equal to loaded's (settings_file empty: none) is not written. Settings and tags that fail
-// to save stay for the next save, and the status line says so.
+// Saves while the app runs. From now on a change to the settings, bookmarks or the folder shown
+// is written about a second after the last one (Host::post_after), on a worker. A settings text
+// equal to loaded's (settings_file empty: none) is not written. Settings that fail to save stay
+// for the next save, and the status line says so.
 void persist_start(Model* m, Str settings_file, const SavedState& loaded);
 // Saves now, on this thread (the session ends, the app exits), after the save running on its
 // worker, if any. False: something could not be written (the status line says what, while the
 // model runs).
 bool persist_now(Model* m);
-// Opens tags.db (Model::tags.file) on a worker, so the UI thread never waits for its disk (a
-// profile on a share that stopped answering). Until it is open no tags show, copies, moves and
-// restores record their transfers, and tag clicks and the operations' results wait; then they
-// apply in order (a click adds its tag, which showed off) and a tag: filter filters again. The app
-// calls it at start.
-void tags_open_start(Model* m);
 
 // ---------------------------------------------------------------------------------------------
 // Formatting (columns, status bar)

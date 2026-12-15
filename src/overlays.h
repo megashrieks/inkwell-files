@@ -64,7 +64,7 @@ inline void keep_for_side_buttons(Event& e) {
 inline void keep_open(Event& e) { e.prevent_default(); }
 
 inline Node* ContextMenu(Ui& ui) {
-  Model* m = use_model(ui, ChangedMenu | ChangedSelection | ChangedTabs | ChangedTabOrder);
+  Model* m = use_model(ui, ChangedMenu | ChangedSelection | ChangedTabs | ChangedTabOrder | ChangedBookmarks);
   Ref<Element*> content = ui.use_ref<Element*>(nullptr);
   Document* doc = ui.document();
   bool open = m->menu.open;
@@ -110,7 +110,31 @@ inline Node* ContextMenu(Ui& ui) {
   auto separator = [&] { return ui.div(kMenuSeparator)->role("separator")->data("slot", "context-menu-separator"); };
   Node* items = nullptr;
   u32 tab = m->menu.tab_id ? tab_index_of(m, m->menu.tab_id) : m->tabs.len;
-  if (m->menu.tab_id && tab >= m->tabs.len) {
+  if (m->menu.bookmark_path.len()) {
+    i32 idx = bookmark_index(m, m->menu.bookmark_path.str());
+    if (idx < 0) return nullptr;
+    Str bm_path = ui.str(m->menu.bookmark_path.str());
+    u32 count = m->bookmarks.len;
+    items = ui.fragment(
+        item("Open", icons::FolderOpen, "", [m, bm_path] {
+          String target(bm_path);
+          navigate(m, target.str());
+          focus_list(m);
+        }),
+        item("Open in new tab", icons::Plus, "", [m, bm_path] {
+          String target(bm_path);
+          tab_open(m, target.str(), false);
+        }),
+        separator(),
+        item("Move up", icons::ArrowUp, "", [m, idx] { bookmark_move(m, (u32)idx, (u32)idx - 1); }, false, idx == 0),
+        item("Move down", icons::ArrowDown, "", [m, idx] { bookmark_move(m, (u32)idx, (u32)idx + 1); }, false,
+             (u32)idx + 1 >= count),
+        separator(),
+        item("Remove", icons::Trash2, "", [m, bm_path] {
+          String target(bm_path);
+          bookmark_remove(m, target.str());
+        }, true));
+  } else if (m->menu.tab_id && tab >= m->tabs.len) {
     return nullptr;  // its tab closed (tab_close closes the menu too)
   } else if (tab < m->tabs.len) {
     u32 id = m->menu.tab_id;
@@ -129,12 +153,25 @@ inline Node* ContextMenu(Ui& ui) {
         item("Close tabs to the right", icons::ChevronsRight, "",
              [m, id] { tab_close_right(m, tab_index_of(m, id)); }, false, tab + 1 >= n));
   } else if (on_row) {
+    Str row_path;
+    bool row_bookmarked = false;
+    if (folder) {
+      ArenaScope scope(scratch());
+      row_path = ui.str(fs::path_join(scratch(), v->path.str(), v->row(v->cursor)->name()));
+      row_bookmarked = is_bookmarked(m, row_path);
+    }
     items = ui.fragment(
         item("Open", folder ? icons::FolderOpen : icons::ExternalLink, "Enter", [m] { open_selection(m); }),
         folder ? item("Open in new tab", icons::Plus, "", [m] {
           FolderView* fv = active_view(m);
           if (fv && fv->cursor != kNoRow) open_row(m, fv->cursor, true);
         })
+               : nullptr,
+        folder ? item(row_bookmarked ? Str("Remove Bookmark") : Str("Add to Bookmarks"), icons::Bookmark, "",
+                      [m, row_path] {
+                        String target(row_path);
+                        bookmark_toggle(m, target.str());
+                      })
                : nullptr,
         separator(), item("Cut", icons::Scissors, "Ctrl+X", [m] { copy_selection(m, true); }),
         item("Copy", icons::Copy, "Ctrl+C", [m] { copy_selection(m, false); }),
@@ -143,13 +180,23 @@ inline Node* ContextMenu(Ui& ui) {
         item("Delete", icons::Trash2, "Del", [m] { delete_selection(m, false); }, true), separator(),
         item("Properties", icons::Info, "Alt+Enter", [m] { show_properties(m); }));
   } else {
-    items = ui.fragment(item("Paste", icons::ClipboardPaste, "Ctrl+V", [m] { paste(m); }, false, !m->menu.can_paste),
-                        item(undo_label(m), icons::Undo2, "Ctrl+Z", [m] { undo(m); }, false, !can_undo(m)),
-                        item("New folder", icons::FolderPlus, "Ctrl+Shift+N", [m] { new_folder(m); }), separator(),
-                        item("Refresh", icons::RefreshCw, "F5", [m] { refresh(m); }),
-                        item(m->settings.show_hidden ? Str("Hide hidden files") : Str("Show hidden files"),
-                             m->settings.show_hidden ? icons::EyeOff : icons::Eye, "Ctrl+H",
-                             [m] { set_show_hidden(m, !m->settings.show_hidden); }));
+    bool here_bookmarked = v && is_bookmarked(m, v->path.str());
+    Str here_path = v ? ui.str(v->path.str()) : Str();
+    items = ui.fragment(
+        item("Paste", icons::ClipboardPaste, "Ctrl+V", [m] { paste(m); }, false, !m->menu.can_paste),
+        item(undo_label(m), icons::Undo2, "Ctrl+Z", [m] { undo(m); }, false, !can_undo(m)),
+        item("New folder", icons::FolderPlus, "Ctrl+Shift+N", [m] { new_folder(m); }),
+        v ? item(here_bookmarked ? Str("Remove Bookmark") : Str("Add to Bookmarks"), icons::Bookmark, "",
+                 [m, here_path] {
+                   String target(here_path);
+                   bookmark_toggle(m, target.str());
+                 })
+          : nullptr,
+        separator(),
+        item("Refresh", icons::RefreshCw, "F5", [m] { refresh(m); }),
+        item(m->settings.show_hidden ? Str("Hide hidden files") : Str("Show hidden files"),
+             m->settings.show_hidden ? icons::EyeOff : icons::Eye, "Ctrl+H",
+             [m] { set_show_hidden(m, !m->settings.show_hidden); }));
   }
   Node* menu = ui.div(kMenuContentWide, items)
                    ->ref(content)

@@ -433,7 +433,7 @@ inline Node* AddressField(Ui& ui) {
 // The chevrons list sibling folders, the last button opens folder actions, and the space beside
 // the segments (or Ctrl+L) edits the path.
 inline Node* PathBar(Ui& ui) {
-  Model* m = use_model(ui, ChangedNav | ChangedTabs | ChangedEdit | ChangedPlaces);
+  Model* m = use_model(ui, ChangedNav | ChangedTabs | ChangedEdit | ChangedPlaces | ChangedBookmarks);
   // Keyed: the field takes the crumbs' place in the bar's children.
   if (m->address.active) return ui.div("flex h-7 min-w-0 flex-1 items-center", ui.c(AddressField)->key("address"));
   Tab* t = active_tab(m);
@@ -465,7 +465,7 @@ inline Node* PathBar(Ui& ui) {
       for (u32 i = first + 1; i < n; i++) shown[count++] = i;
     }
   }
-  Node** kids = ui.alloc<Node*>(count * 3 + 4);
+  Node** kids = ui.alloc<Node*>(count * 3 + 5);
   u64 page = t ? hash_combine(t->id, hash_of(path)) : 0;
   u32 k = 0;
   auto separator = [&] { return ui.el(Tag::Span, "shrink-0 px-0.5 text-base leading-6 font-light text-muted-foreground", "/"); };
@@ -506,7 +506,27 @@ inline Node* PathBar(Ui& ui) {
     if (fs::path_parent(target).len())
       kids[k++] = ui.c(SiblingButton, crumbs[i])->key(hash_combine(page, hash_of(target)));
   }
-  if (count)
+  if (count) {
+    bool bookmarked = is_bookmarked(m, path);
+    Str bm_path = ui.str(path);
+    Node* bm_btn =
+        ui.el(Tag::Button,
+              "ml-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-none text-muted-foreground "
+              "outline-none hover:bg-primary-text/10 hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring "
+              "data-[active]:text-primary-text [&_svg]:size-3.5",
+              ui.icon(bookmarked ? Str("fill-current") : Str(), icons::Bookmark))
+            ->aria("label", bookmarked ? Str("Remove Bookmark") : Str("Add to Bookmarks"))
+            ->aria("pressed", bookmarked ? Str("true") : Str("false"))
+            ->attr("title", bookmarked ? Str("Remove Bookmark") : Str("Add to Bookmarks"))
+            ->test_id("bookmark-toggle")
+            ->tab_index(-1)
+            ->on_click([m, bm_path](Event& e) {
+              e.stop_propagation();
+              String target(bm_path);
+              bookmark_toggle(m, target.str());
+            });
+    if (bookmarked) bm_btn->data("active", Str());
+    kids[k++] = bm_btn;
     kids[k++] = ui.el(Tag::Button,
                       "ml-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-none text-muted-foreground "
                       "outline-none hover:bg-primary-text/10 hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-3.5",
@@ -518,6 +538,7 @@ inline Node* PathBar(Ui& ui) {
                       Rect box = element_box(e.current, nullptr).border;
                       menu_open(m, {box.x0, box.y1 + 4}, false);
                     });
+  }
   return ui.div("flex h-7 min-w-0 flex-1 cursor-text items-center overflow-hidden", Slice<Node*>(kids, k),
                 ui.div("h-full min-w-6 flex-1"))
       ->role("navigation")
@@ -528,7 +549,7 @@ inline Node* PathBar(Ui& ui) {
 
 // ---------------------------------------------------------------------------------------------
 // The search: the folder's rows whose names contain the text (then, fuzzy, those with its letters
-// in order), or tag:<prefix> for tagged items. Plain text with a leading icon until hovered or focused.
+// in order). Plain text with a leading icon until hovered or focused.
 
 inline Node* FilterBox(Ui& ui) {
   Model* m = use_model(ui, ChangedEdit | ChangedFocus | ChangedTabs | ChangedNav | ChangedPlaces);
@@ -561,7 +582,7 @@ inline Node* FilterBox(Ui& ui) {
                     ->attr("type", "text")
                     ->placeholder(placeholder)
                     ->aria("label", "Filter")
-                    ->attr("title", "Search names or type tag:work to filter by tag")
+                    ->attr("title", "Search file and folder names")
                     ->value(m->filter.str())
                     ->ref(input)
                     ->test_id("filter")

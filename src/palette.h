@@ -41,8 +41,8 @@ enum class PaletteAct : u8 {
   Refresh,
   EditAddress,
   Filter,
-  TagFilter,
-  TagToggle,
+  BookmarkFolder,
+  BookmarkSelected,
   NewTab,
   DuplicateTab,
   CloseTab,
@@ -56,14 +56,13 @@ enum class PaletteAct : u8 {
 };
 
 // A command: its label, the window's or the list's shortcut for it (shown, not searched) and what
-// it runs. The tag rows take their labels from kTagNames.
+// it runs.
 struct PaletteCommand {
   Str label, hint;
   PaletteAct act;
   u8 arg = 0;
 };
 
-static_assert(IW_COUNT(kTagNames) == 3, "one TagFilter and one TagToggle row per tag");
 constexpr PaletteCommand kPaletteCommands[] = {
     {"New folder", "Ctrl+Shift+N", PaletteAct::NewFolder},
     {"Open", "Enter", PaletteAct::Open},
@@ -96,12 +95,8 @@ constexpr PaletteCommand kPaletteCommands[] = {
     {"Refresh", "F5", PaletteAct::Refresh},
     {"Edit address", "Ctrl+L", PaletteAct::EditAddress},
     {"Filter files", "Ctrl+F", PaletteAct::Filter},
-    {"", "", PaletteAct::TagFilter, 0},
-    {"", "", PaletteAct::TagFilter, 1},
-    {"", "", PaletteAct::TagFilter, 2},
-    {"", "", PaletteAct::TagToggle, 0},
-    {"", "", PaletteAct::TagToggle, 1},
-    {"", "", PaletteAct::TagToggle, 2},
+    {"Add to Bookmarks", "", PaletteAct::BookmarkFolder},
+    {"Bookmark selected folder", "", PaletteAct::BookmarkSelected},
     {"New tab", "Ctrl+T", PaletteAct::NewTab},
     {"Duplicate tab", "", PaletteAct::DuplicateTab},
     {"Close tab", "Ctrl+W", PaletteAct::CloseTab},
@@ -172,15 +167,14 @@ inline void palette_run(Model* m, PaletteAct act, u32 arg, Str place) {
     case PaletteAct::Refresh: refresh(m); break;
     case PaletteAct::EditAddress: address_start(m); break;
     case PaletteAct::Filter: focus_filter(m); break;
-    case PaletteAct::TagFilter:
-      if (arg < IW_COUNT(kTagFilters))
-        set_filter(m, v && v->filter_applied.str() == kTagFilters[arg] ? Str() : kTagFilters[arg]);
+    case PaletteAct::BookmarkFolder:
+      if (v) bookmark_toggle(m, v->path.str());
       break;
-    case PaletteAct::TagToggle:
-      if (arg < IW_COUNT(kTagNames) && v && v->selection.count == 1 && v->cursor < v->count() &&
-          v->selected(v->cursor)) {
+    case PaletteAct::BookmarkSelected:
+      if (v && v->selection.count == 1 && v->cursor < v->count() && v->selected(v->cursor) &&
+          v->row(v->cursor)->is_dir()) {
         ArenaScope scope(scratch());
-        toggle_tag(m, fs::path_join(scratch(), v->path.str(), v->row(v->cursor)->name()), arg);
+        bookmark_toggle(m, fs::path_join(scratch(), v->path.str(), v->row(v->cursor)->name()));
       }
       break;
     case PaletteAct::NewTab: {
@@ -306,7 +300,7 @@ constexpr PaletteScope palette_scope_kind(PaletteAct act) {
     case PaletteAct::Delete:
     case PaletteAct::DeletePermanently:
     case PaletteAct::Properties:
-    case PaletteAct::TagToggle: return PaletteScope::Selection;
+    case PaletteAct::BookmarkSelected: return PaletteScope::Selection;
     case PaletteAct::NewFolder:
     case PaletteAct::Paste:
     case PaletteAct::SelectAll:
@@ -318,7 +312,7 @@ constexpr PaletteScope palette_scope_kind(PaletteAct act) {
     case PaletteAct::Back:
     case PaletteAct::Forward:
     case PaletteAct::Up:
-    case PaletteAct::TagFilter:
+    case PaletteAct::BookmarkFolder:
     case PaletteAct::NewTab:
     case PaletteAct::DuplicateTab: return PaletteScope::Folder;
     case PaletteAct::EditAddress:
@@ -497,9 +491,28 @@ inline PalettePaste palette_use_paste(Ui& ui, Model* m, Site site = Site()) {
 constexpr Str kPaletteBox =
     "fixed top-[12%] left-[50%] z-50 w-full max-w-[calc(100%-2rem)] translate-x-[-50%] shadow-lg sm:max-w-xl";
 
+// Folders of the same name show where they are, searched with it: "Work (Client)", or the whole
+// parent path when the parents' names are the same too.
+inline void palette_disambiguate(Ui& ui, CommandItem* items, PaletteTarget* targets, u32 first, u32 end) {
+  for (u32 k = first; k < end; k++) {
+    Str name = palette_folder_name(targets[k].path), parent = fs::path_parent(targets[k].path);
+    Str above = palette_folder_name(parent);
+    bool twin = false, cousin = false;
+    for (u32 j = first; j < end; j++) {
+      if (j == k || palette_folder_name(targets[j].path) != name) continue;
+      twin = true;
+      cousin = cousin || palette_folder_name(fs::path_parent(targets[j].path)) == above;
+    }
+    if (!twin || !parent.len()) continue;
+    Str where = cousin || !above.len() ? parent : above;
+    targets[k].label = items[k].label =
+        ui.fmt("%.*s (%.*s)", (int)name.len(), name.ptr, (int)where.len(), where.ptr);
+  }
+}
+
 inline Node* PaletteDialog(Ui& ui, const PaletteProps& p) {
   Model* m = use_model(ui, ChangedSettings | ChangedTabs | ChangedTabOrder | ChangedNav | ChangedRows |
-                               ChangedSelection | ChangedPlaces);
+                               ChangedSelection | ChangedPlaces | ChangedBookmarks);
   Str undo_text = palette_use_undo(ui, m);
   PalettePaste paste = palette_use_paste(ui, m);
   Tab* t = active_tab(m);
@@ -509,7 +522,7 @@ inline Node* PaletteDialog(Ui& ui, const PaletteProps& p) {
   bool single = row && v->selection.count == 1 && v->selected(v->cursor);
   u32 tabs = m->tabs.len;
   constexpr u32 kRecent = 4;
-  u32 cap = (u32)IW_COUNT(kPaletteCommands) + m->places.len + kRecent;
+  u32 cap = (u32)IW_COUNT(kPaletteCommands) + m->places.len + m->bookmarks.len + kRecent;
   CommandItem* items = ui.alloc<CommandItem>(cap);
   PaletteTarget* targets = ui.alloc<PaletteTarget>(cap);
   u32 n = 0;
@@ -548,13 +561,20 @@ inline Node* PaletteDialog(Ui& ui, const PaletteProps& p) {
       case PaletteAct::Back: on = t && can_go_back(t); break;
       case PaletteAct::Forward: on = t && can_go_forward(t); break;
       case PaletteAct::Up: on = v && fs::path_parent(v->path.str()).len(); break;
-      case PaletteAct::TagFilter:
-        label = ui.fmt("Filter by %.*s tag", (int)kTagNames[c.arg].len(), kTagNames[c.arg].ptr);
+      case PaletteAct::BookmarkFolder:
+        on = v != nullptr;
+        if (v && is_bookmarked(m, v->path.str())) label = "Remove Bookmark";
         break;
-      case PaletteAct::TagToggle:
-        on = single;
-        label = ui.fmt("Toggle %.*s tag", (int)kTagNames[c.arg].len(), kTagNames[c.arg].ptr);
+      case PaletteAct::BookmarkSelected: {
+        bool dir = single && v->row(v->cursor)->is_dir();
+        on = dir;
+        if (dir) {
+          ArenaScope scope(scratch());
+          if (is_bookmarked(m, fs::path_join(scratch(), v->path.str(), v->row(v->cursor)->name())))
+            label = "Remove selected folder from Bookmarks";
+        }
         break;
+      }
       case PaletteAct::DuplicateTab: on = t != nullptr; break;
       case PaletteAct::CloseTab:
       case PaletteAct::CloseOtherTabs:
@@ -569,8 +589,8 @@ inline Node* PaletteDialog(Ui& ui, const PaletteProps& p) {
     targets[n] = {c.act, c.arg, Str(), label};
     n++;
   }
-  // The places as the sidebar lists them: pinned, then the folders the tab came through (newest
-  // first, each once, not the one shown).
+  // The places as the sidebar lists them: pinned, bookmarks, then the folders the tab came through
+  // (newest first, each once, not the one shown).
   for (const Place& place : m->places) {
     Str path = place.path.str();
     if (!path.len()) continue;
@@ -579,6 +599,19 @@ inline Node* PaletteDialog(Ui& ui, const PaletteProps& p) {
     items[n] = {name, "Pinned"};
     targets[n] = {PaletteAct::Place, 0, path, name};
     n++;
+  }
+  if (m->bookmarks.len) {
+    u32 first = n;
+    for (const String& bm : m->bookmarks) {
+      Str path = bm.str();
+      if (!path.len()) continue;
+      path = ui.str(path);
+      Str name = palette_folder_name(path);
+      items[n] = {name, "Bookmarks"};
+      targets[n] = {PaletteAct::Place, 0, path, name};
+      n++;
+    }
+    palette_disambiguate(ui, items, targets, first, n);
   }
   if (t) {
     Str here = tab_path(t);
@@ -594,22 +627,7 @@ inline Node* PaletteDialog(Ui& ui, const PaletteProps& p) {
       targets[n] = {PaletteAct::Place, 0, path, name};
       n++;
     }
-    // Folders of the same name show where they are, searched with it: "Work (Client)", or the
-    // whole parent path when the parents' names are the same too.
-    for (u32 k = first; k < n; k++) {
-      Str name = palette_folder_name(targets[k].path), parent = fs::path_parent(targets[k].path);
-      Str above = palette_folder_name(parent);
-      bool twin = false, cousin = false;
-      for (u32 j = first; j < n; j++) {
-        if (j == k || palette_folder_name(targets[j].path) != name) continue;
-        twin = true;
-        cousin = cousin || palette_folder_name(fs::path_parent(targets[j].path)) == above;
-      }
-      if (!twin || !parent.len()) continue;
-      Str where = cousin || !above.len() ? parent : above;
-      targets[k].label = items[k].label =
-          ui.fmt("%.*s (%.*s)", (int)name.len(), name.ptr, (int)where.len(), where.ptr);
-    }
+    palette_disambiguate(ui, items, targets, first, n);
   }
   Node* command = Command(ui, {.items = {items, n},
                                .placeholder = "Search commands and places",

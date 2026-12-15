@@ -7,30 +7,8 @@
 // Included after test_fs.cpp: it reuses its loop (wait_for, settle) and its files (TempDir,
 // write_file, make_dir).
 #define IW_FILES_COUNT_CELLS 1  // file_list.h: g_cell_renders; sidebar.h: g_tree_row_renders
-static unsigned g_files_tag_reads;
-#define IW_TEST_FILES_TAG_READ() (++g_files_tag_reads)
 static unsigned long long g_files_cut_compares;
 #define IW_TEST_FILES_CUT_COMPARE() (++g_files_cut_compares)
-static bool g_files_tag_map_fail;
-// tag_load's maps of tags.db: counted on a thread that set t_files_tag_ui (a test's UI thread);
-// any other thread waits there while g_files_tag_gate.hold is set (an index slow to open).
-static struct {
-  iw::Mutex mu;
-  iw::CondVar cv;
-  bool hold = false;
-} g_files_tag_gate;
-static thread_local bool t_files_tag_ui;
-static unsigned g_files_tag_ui_maps;
-static void files_tag_load() {
-  if (t_files_tag_ui) {
-    g_files_tag_ui_maps++;
-  } else {
-    iw::MutexLock lock(g_files_tag_gate.mu);
-    while (g_files_tag_gate.hold) iw::cond_wait(&g_files_tag_gate.cv, &g_files_tag_gate.mu);
-  }
-}
-#define IW_TEST_FILES_TAG_LOAD() files_tag_load()
-#define IW_TEST_FILES_TAG_MAP(path, map) (!g_files_tag_map_fail && file_map(path, map))
 // The watcher entries' relist bound and reserve (model.cpp, kExtraFloor, kExtraReserve); 0: the model's.
 static size_t g_files_extra_floor, g_files_extra_reserve;
 #define IW_TEST_FILES_EXTRA_FLOOR(bytes) (g_files_extra_floor ? g_files_extra_floor : (bytes))
@@ -46,8 +24,6 @@ static unsigned long long g_files_visits, g_files_moves;
 #include "gpu/surface.h"
 #include "../src/model.cpp"
 #include "../src/folder_path.cpp"
-#undef IW_TEST_FILES_TAG_LOAD
-#undef IW_TEST_FILES_TAG_MAP
 #include "platform/platform_util.h"
 #include "ui/events_internal.h"  // the palette's tests count the document's listeners
 #include "ui/testing.h"
@@ -717,189 +693,72 @@ TEST(files_type_sort_groups_by_kind) {
   EXPECT_EQ(f.rows().str(), "Alpha zeta big.bin notes.md pic.png file10.txt a.zip");
 }
 
-TEST(files_tags_filter_and_persist) {
+TEST(files_bookmarks_model_and_persist) {
   PrivateOpLoop loop;
-  Fixture f;
   ArenaScope scope(scratch());
-  TempDir d("files-tags");
-  TempDir settings("files-tag-settings");
-  Str db = settings.at("tags.db");
-  f.m.tags.file.append(db);
-  const char* names[] = {"docs/", "docs/work.txt", "notes.txt", "work.txt"};
+  TempDir d("files-bookmarks");
+  TempDir cfg("files-bookmarks-cfg");
+  const char* names[] = {"alpha/", "beta folder/", "gamma/"};
   make_files(d, names, IW_COUNT(names));
+  Str sp = cfg.at("settings.txt");
+  Str alpha = d.at("alpha");
+  Str beta = d.at("beta folder");
+  Str gamma = d.at("gamma");
+
+  Fixture f;
   files::tab_open(&f.m, d.str());
   REQUIRE(f.wait_listed());
-  files::toggle_tag(&f.m, d.at("docs"), 1);
-  files::toggle_tag(&f.m, d.at("docs/work.txt"), 1);
-  files::toggle_tag(&f.m, d.at("notes.txt"), 1);
-  files::toggle_tag(&f.m, d.at("notes.txt"), 2);
-  files::set_filter(&f.m, "tag");
-  EXPECT_EQ(f.view()->count(), 0u);
-  files::set_filter(&f.m, "TAG:wo");
-  EXPECT_EQ(f.rows().str(), "docs notes.txt");
-  files::toggle_tag(&f.m, d.at("notes.txt"), 1);
-  EXPECT_EQ(f.rows().str(), "docs");
-  REQUIRE(f.m.tags.save());
-  files::model_shutdown(&f.m);
-  REQUIRE(settle());
-  Fixture reopened;
-  reopened.m.tags.file.append(db);
-  u32 reads = g_files_tag_reads;
-  files::tab_open(&reopened.m, d.str());
-  REQUIRE(reopened.wait_listed());
-  files::set_filter(&reopened.m, "notes");
-  EXPECT_EQ(g_files_tag_reads, reads);
-  EXPECT(!reopened.m.tags.opened);  // listing and name filtering didn't even open the database
-  files::set_filter(&reopened.m, "tag:");
-  EXPECT_EQ(reopened.rows().str(), "docs notes.txt");
-  files::set_filter(&reopened.m, "tag:personal");
-  EXPECT_EQ(reopened.rows().str(), "notes.txt");
-  EXPECT_EQ(reopened.m.tags.edits.len, 0u);  // reads did not materialize the mapping
-  EXPECT_EQ(reopened.m.tags.get(d.at("notes.txt")), 4);
-  files::toggle_tag(&reopened.m, d.at("notes.txt"), 2);
-  EXPECT_EQ(reopened.view()->count(), 0u);
-  REQUIRE(reopened.m.tags.save());
-  files::TagStore final;
-  final.file.append(db);
-  EXPECT_EQ(final.get(d.at("notes.txt")), 0);
-  EXPECT_EQ(final.get(d.at("docs/work.txt")), 2);
-}
+  files::SavedState init;
+  init.settings = f.m.settings;
+  init.folder.append(d.str());
+  files::persist_start(&f.m, sp, init);
 
-// The tag tags.db holds for path now (a fresh store reads it).
-static u8 stored_tag(Str db, Str path) {
-  files::TagStore fresh;
-  fresh.file.append(db);
-  return fresh.get(path);
-}
+  // Add, deduplicate (including trailing separator), and toggle.
+  EXPECT(!files::is_bookmarked(&f.m, alpha));
+  EXPECT(files::bookmark_add(&f.m, alpha));
+  EXPECT(!files::bookmark_add(&f.m, alpha));
+  String alpha_slash(alpha);
+  alpha_slash.append(fs::kSeparator);
+  EXPECT(!files::bookmark_add(&f.m, alpha_slash.str()));
+  EXPECT(files::bookmark_add(&f.m, beta));
+  EXPECT(files::bookmark_add(&f.m, gamma));
+  EXPECT_EQ(f.m.bookmarks.len, 3u);
+  EXPECT_EQ(files::bookmark_index(&f.m, alpha), 0);
+  EXPECT_EQ(files::bookmark_index(&f.m, beta), 1);
+  EXPECT_EQ(files::bookmark_index(&f.m, gamma), 2);
 
-// F1 (#7): a tag edit reaches tags.db about a second after the last edit, with no exit and no
-// explicit save, and then nothing stays scheduled. A write that fails keeps the edits, says so in
-// the status line, and the next save writes them.
-TEST(files_tags_saved_without_exit) {
-  PrivateOpLoop loop;
-  Fixture f;
-  ArenaScope scope(scratch());
-  TempDir d("files-tag-autosave");
-  Str db = d.at("tags.db");
-  f.m.tags.file.append(db);
-  files::persist_start(&f.m, {}, {});
-  files::toggle_tag(&f.m, d.at("x.jpg"), 0);
-  f.host.clock += 500'000'000ull;
-  files::toggle_tag(&f.m, d.at("y.jpg"), 1);  // half a second later: the save moves with it
-  EXPECT_EQ(f.host.timers.len, 1u);
-  EXPECT_EQ(stored_tag(db, d.at("x.jpg")), 0);
-  u32 ran = f.run_timers();  // the first task comes 1 s after x, early for y: it waits again
-  EXPECT_EQ(stored_tag(db, d.at("x.jpg")), 1);
-  EXPECT_EQ(stored_tag(db, d.at("y.jpg")), 2);
-  EXPECT_EQ(ran, 2u);
-  EXPECT(!f.m.tags.dirty);
-  EXPECT(!f.host.timers.len && !f.m.persist.armed && !f.m.persist.job);
-  {
-    files::TagWriteLock held;  // another instance is writing
-    String lock_name(db);
-    lock_name.append(".lock");
-    REQUIRE(held.acquire(lock_name));
-    files::toggle_tag(&f.m, d.at("z.jpg"), 2);
-    EXPECT_EQ(f.run_timers(), 1u);
-    EXPECT(f.m.status_error);
-    EXPECT_EQ(f.m.status.str(), "Cannot save tags: the tag index is in use; the edits are kept for the next save");
-    EXPECT(f.m.tags.dirty);
-    EXPECT_EQ(stored_tag(db, d.at("z.jpg")), 0);
-  }
+  // Reorder and ignore out-of-range moves.
+  EXPECT(!files::bookmark_move(&f.m, 0, 0));
+  EXPECT(!files::bookmark_move(&f.m, 0, 3));
+  EXPECT(files::bookmark_move(&f.m, 2, 0));
+  EXPECT(files::same_path(f.m.bookmarks[0].str(), gamma));
+  EXPECT(files::same_path(f.m.bookmarks[1].str(), alpha));
+  EXPECT(files::same_path(f.m.bookmarks[2].str(), beta));
+
+  // Auto-save fires on ChangedBookmarks without exit.
+  EXPECT(f.host.timers.len == 1u);
+  EXPECT(f.run_timers() >= 1u);
+
+  // Reopen in a fresh model via settings_load: bookmarks and order survive restart.
+  files::SavedState loaded;
+  REQUIRE(files::settings_load(sp, &loaded));
+  REQUIRE_EQ(loaded.bookmarks.len, 3u);
+  EXPECT(files::same_path(loaded.bookmarks[0].str(), gamma));
+  EXPECT(files::same_path(loaded.bookmarks[1].str(), alpha));
+  EXPECT(files::same_path(loaded.bookmarks[2].str(), beta));
+
+  // Remove via toggle and bookmark_remove, then persist_now.
+  EXPECT(!files::bookmark_toggle(&f.m, alpha));
+  EXPECT(!files::is_bookmarked(&f.m, alpha));
+  EXPECT(files::bookmark_remove(&f.m, gamma));
+  EXPECT(!files::bookmark_remove(&f.m, gamma));
+  EXPECT_EQ(f.m.bookmarks.len, 1u);
   EXPECT(files::persist_now(&f.m));
-  EXPECT_EQ(stored_tag(db, d.at("z.jpg")), 4);
-  EXPECT_EQ(stored_tag(db, d.at("x.jpg")), 1);
-  EXPECT(!f.m.tags.dirty);
-  EXPECT(f.m.status.str().empty() && !f.m.status_error);  // the failure's line went with it
-}
 
-TEST(files_tags_damaged_index_is_not_overwritten) {
-  ArenaScope scope(scratch());
-  TempDir d("files-tag-index");
-  Str path = d.at("tags.db");
-  const u8 truncated[] = {1, 0, 0, 0, 20, 0, 0, 0, 2, 'x'};
-  REQUIRE(file_write(path, truncated, sizeof truncated));
-  files::TagStore tags;
-  tags.file.append(path);
-  EXPECT_EQ(tags.get("x"), 0);
-  EXPECT(!tags.set("x", 1));
-  REQUIRE(tags.save());
-  Array<u8> bytes;
-  REQUIRE(file_read(path, &bytes));
-  EXPECT(bytes.len == sizeof truncated && !memcmp(bytes.data, truncated, sizeof truncated));
-}
-
-// F1 (#7): two instances edit one tags.db. A save that finds a newer index (the other instance
-// saved since this one read it) merges this instance's changes since its last save into it, path by
-// path, the later save winning a path both changed. At 062d3a15 the second save was refused and
-// its edits were lost at exit.
-TEST(files_tags_merge_two_instances) {
-  PrivateOpLoop loop;
-  ArenaScope scope(scratch());
-  TempDir settings("tags-writers");
-  Str db = settings.at("tags.db");
-  {
-    files::TagStore a, b;
-    a.file.append(db);
-    b.file.append(db);
-    REQUIRE(a.set("x.jpg", 1) && b.set("y.jpg", 2));
-    REQUIRE(b.save());
-    EXPECT(a.save());
-    EXPECT(!a.dirty);
-    EXPECT_EQ(stored_tag(db, "x.jpg"), 1);
-    EXPECT_EQ(stored_tag(db, "y.jpg"), 2);
-    EXPECT_EQ(a.get("y.jpg"), 2);  // a shows b's tag from then on
-    REQUIRE(a.set("x.jpg", 4) && a.save());
-    REQUIRE(b.set("x.jpg", 2) && b.set("y.jpg", 0));
-    EXPECT(b.save());  // later than a's: b's x.jpg wins, and its removal of y.jpg holds
-    EXPECT_EQ(stored_tag(db, "x.jpg"), 2);
-    EXPECT_EQ(stored_tag(db, "y.jpg"), 0);
-    EXPECT_EQ(b.get("x.jpg"), 2);
-    EXPECT_EQ(a.get("x.jpg"), 4);  // a reads its own until its next save
-  }
-  // The same through two models' timed saves: B saves first, then A's save merges. A tag A sets
-  // while its save runs is not in that save: it stays dirty for one more.
-  TempDir both("tags-writers-models");
-  Str shared = both.at("tags.db");
-  Fixture fa, fb;
-  fa.m.tags.file.append(shared);
-  fb.m.tags.file.append(shared);
-  files::persist_start(&fa.m, {}, {});
-  files::persist_start(&fb.m, {}, {});
-  files::toggle_tag(&fa.m, "x.jpg", 0);
-  files::toggle_tag(&fb.m, "y.jpg", 1);
-  EXPECT_EQ(fb.run_timers(), 1u);
-  REQUIRE(fire_timer(&fa.host));
-  files::toggle_tag(&fa.m, "z.jpg", 2);  // before A's save ends
-  REQUIRE(wait_for([&] { return !fa.m.persist.job; }));
-  EXPECT_EQ(fa.m.tags.get("y.jpg"), 2);
-  EXPECT_EQ(fa.m.tags.get("z.jpg"), 4);
-  EXPECT(fa.m.tags.dirty);
-  EXPECT_EQ(stored_tag(shared, "z.jpg"), 0);
-  EXPECT_EQ(fa.run_timers(), 1u);
-  EXPECT(!fa.m.tags.dirty);
-  EXPECT_EQ(stored_tag(shared, "x.jpg"), 1);
-  EXPECT_EQ(stored_tag(shared, "y.jpg"), 2);
-  EXPECT_EQ(stored_tag(shared, "z.jpg"), 4);
-}
-
-TEST(files_tags_r1_unreadable_index) {
-  ArenaScope scope(scratch());
-  TempDir settings("tags-read-fault");
-  Str db = settings.at("tags.db");
-  files::TagStore seed, loaded;
-  seed.file.append(db);
-  REQUIRE(seed.set("resident", 4) && seed.save());
-  loaded.file.append(db);
-  g_files_tag_map_fail = true;
-  loaded.count();
-  bool edited = loaded.set("incoming", 2);
-  g_files_tag_map_fail = false;
-  bool saved = loaded.save();
-  files::TagStore reopened;
-  reopened.file.append(db);
-  EXPECT_EQ(reopened.get("resident"), 4);
-  EXPECT_EQ(reopened.get("incoming"), edited && saved ? 2 : 0);
+  files::SavedState after;
+  REQUIRE(files::settings_load(sp, &after));
+  REQUIRE_EQ(after.bookmarks.len, 1u);
+  EXPECT(files::same_path(after.bookmarks[0].str(), beta));
 }
 
 TEST(files_sort_and_filter) {
@@ -1552,7 +1411,6 @@ TEST(files_rename_new_folder_delete) {
   REQUIRE(f.wait_listed());
 
   // F2: the cursor row's name in the field; Enter renames, and the new name gets selected.
-  files::toggle_tag(&f.m, d.at("old name.txt"), 2);
   files::click_row(&f.m, f.row_of("old name.txt"), 0);
   files::rename_start(&f.m);
   EXPECT(f.m.rename.active);
@@ -1563,8 +1421,6 @@ TEST(files_rename_new_folder_delete) {
   EXPECT(wait_for([&] { return f.row_of("new name.txt") != kNoRow && f.row_of("old name.txt") == kNoRow; }));
   EXPECT(exists(d.at("new name.txt")));
   EXPECT(wait_for([&] { return f.selected("new name.txt"); }));
-  EXPECT(wait_for([&] { return f.m.tags.get(d.at("new name.txt")) == 4; }));
-  EXPECT_EQ(f.m.tags.get(d.at("old name.txt")), 0);
   EXPECT_EQ(f.name_at(f.view()->cursor), "new name.txt");
   // Names with separators are refused before anything runs.
   files::rename_start(&f.m);
@@ -1611,7 +1467,6 @@ TEST(files_rename_new_folder_delete) {
   EXPECT(!exists(d.at("Projects")));
   EXPECT(!exists(d.at("new name.txt")));
   EXPECT(wait_for([&] { return f.m.ops.len == 0; }));  // finished operations leave the panel
-  EXPECT_EQ(f.m.tags.get(d.at("new name.txt")), 0);
 }
 
 TEST(files_rename_refuses_win32_unreachable_names) {
@@ -1714,8 +1569,6 @@ TEST(files_copy_move_conflicts) {
   REQUIRE(f.wait_listed());
 
   // Ctrl+C on a, b and c, Ctrl+V in dst: a and b conflict.
-  files::toggle_tag(&f.m, d.at("src/b.txt"), 0);
-  files::toggle_tag(&f.m, d.at("dst/a.txt"), 2);
   files::select_all(&f.m);
   files::copy_selection(&f.m, false);
   EXPECT_EQ(f.host.clip.len, 3);
@@ -1734,10 +1587,6 @@ TEST(files_copy_move_conflicts) {
   EXPECT(read_file(d.at("dst/a.txt"), &text) && text.str() == "new a");
   EXPECT(read_file(d.at("dst/b.txt"), &text) && text.str() == "old b");
   EXPECT(read_file(d.at("dst/b (2).txt"), &text) && text.str() == "new b");
-  EXPECT_EQ(f.m.tags.get(d.at("dst/a.txt")), 0);  // replaced by an untagged file
-  EXPECT_EQ(f.m.tags.get(d.at("dst/b (2).txt")), 1);
-  EXPECT_EQ(f.m.tags.get(d.at("dst/b.txt")), 0);
-  EXPECT_EQ(f.m.tags.get(d.at("src/b.txt")), 1);
   EXPECT(read_file(d.at("dst/c.txt"), &text) && text.str() == "new c");
   EXPECT(exists(d.at("src/a.txt")));
   // The pasted item shows up selected.
@@ -1755,7 +1604,6 @@ TEST(files_copy_move_conflicts) {
   files::navigate(&f.m, d.at("src"));
   REQUIRE(f.wait_listed());
   files::click_row(&f.m, f.row_of("c.txt"), 0);
-  files::toggle_tag(&f.m, d.at("src/c.txt"), 1);
   files::copy_selection(&f.m, true);
   EXPECT(f.view()->row_marks(f.row_of("c.txt")) & files::MarkCut);
   files::navigate(&f.m, d.at("dst"));
@@ -1765,8 +1613,6 @@ TEST(files_copy_move_conflicts) {
   files::resolve_conflict(&f.m, fs::Resolution::Cancel, false);
   EXPECT(wait_for([&] { return f.m.ops.len == 0 && f.m.conflicts.len == 0; }));
   EXPECT(exists(d.at("src/c.txt")));
-  EXPECT_EQ(f.m.tags.get(d.at("src/c.txt")), 2);
-  EXPECT_EQ(f.m.tags.get(d.at("dst/c.txt")), 0);
   // Again, replacing: the file moves. The watcher may report the move over dst's c.txt in two
   // batches (NTFS: REMOVED alone, then ADDED with the next read), and the move can be done before
   // either comes (#7). Held here, the watcher brings nothing in until it is done; then the first
@@ -1784,8 +1630,6 @@ TEST(files_copy_move_conflicts) {
   REQUIRE(moved);
   EXPECT(replaced_listed);
   EXPECT(!exists(d.at("src/c.txt")));
-  EXPECT_EQ(f.m.tags.get(d.at("src/c.txt")), 0);
-  EXPECT_EQ(f.m.tags.get(d.at("dst/c.txt")), 2);
   EXPECT(read_file(d.at("dst/c.txt"), &text) && text.str() == "new c");
   EXPECT_EQ(f.m.cut_paths.len, 0);
   // Only the second batch brings the moved c.txt in. A click before it found no row: the copy took
@@ -1803,232 +1647,17 @@ TEST(files_copy_move_conflicts) {
   EXPECT(f.m.conflicts.len == 0);
 }
 
-TEST(files_tags_follow_whole_folders_and_undo_move) {
-  PrivateOpLoop loop;
-  Fixture f;
-  ArenaScope scope(scratch());
-  TempDir d("files-tag-tree");
-  const char* names[] = {"src/", "dst/", "src/set/", "src/set/deep/", "src/set/deep/note", "src/setup/"};
-  make_files(d, names, IW_COUNT(names));
-  files::tab_open(&f.m, d.at("src"));
-  REQUIRE(f.wait_listed());
-  files::toggle_tag(&f.m, d.at("src/set"), 1);
-  files::toggle_tag(&f.m, d.at("src/set/deep/note"), 2);
-  files::toggle_tag(&f.m, d.at("src/setup"), 0);
-  auto paste_set = [&](bool cut) {
-    files::click_row(&f.m, f.row_of("set"), 0);
-    files::copy_selection(&f.m, cut);
-    files::navigate(&f.m, d.at("dst"));
-    if (!f.wait_listed()) return false;
-    files::paste(&f.m);
-    return true;
-  };
-  REQUIRE(paste_set(false));
-  REQUIRE(wait_for([&] { return !f.m.ops.len; }));
-  EXPECT_EQ(f.m.tags.get(d.at("dst/set/deep/note")), 4);
-  EXPECT_EQ(f.m.tags.get(d.at("src/set/deep/note")), 4);
-  EXPECT_EQ(f.m.tags.get(d.at("dst/setup")), 0);
-  files::navigate(&f.m, d.at("src"));
-  REQUIRE(f.wait_listed());
-  REQUIRE(paste_set(true));
-  REQUIRE(wait_for([&] { return f.m.conflicts.len; }));
-  files::resolve_conflict(&f.m, fs::Resolution::KeepBoth, false);
-  REQUIRE(wait_for([&] { return !f.m.ops.len; }));
-  EXPECT(exists(d.at("dst/set (2)/deep/note")));
-  EXPECT_EQ(f.m.tags.get(d.at("dst/set (2)")), 2);
-  EXPECT_EQ(f.m.tags.get(d.at("dst/set (2)/deep/note")), 4);
-  EXPECT_EQ(f.m.tags.get(d.at("src/set/deep/note")), 0);
-  files::undo(&f.m);
-  REQUIRE(wait_for([&] { return !f.m.ops.len; }));
-  EXPECT(exists(d.at("src/set/deep/note")));
-  EXPECT_EQ(f.m.tags.get(d.at("src/set/deep/note")), 4);
-  EXPECT_EQ(f.m.tags.get(d.at("dst/set (2)/deep/note")), 0);
-  EXPECT_EQ(f.m.tags.get(d.at("src/setup")), 1);
-}
-
-TEST(files_tags_nested_keep_both_persists) {
-  PrivateOpLoop loop;
-  for (u32 pass = 0; pass < 2; pass++) {
-    bool cut = pass == 0;
-    Fixture f;
-    ArenaScope scope(scratch());
-    TempDir d("files-tag-merge"), settings("files-tag-merge-index");
-    Str db = settings.at("tags.db");
-    f.m.tags.file.append(db);
-    const char* names[] = {"src/", "dst/", "src/set/", "dst/set/", "src/set/pkg/", "dst/set/pkg/",
-                           "src/set/pkg/child", "src/set/note.txt.bak"};
-    make_files(d, names, IW_COUNT(names));
-    REQUIRE(write_file(d.at("src/set/note.txt"), "incoming"));
-    REQUIRE(write_file(d.at("dst/set/note.txt"), "resident"));
-    files::toggle_tag(&f.m, d.at("src/set/note.txt"), 1);
-    files::toggle_tag(&f.m, d.at("dst/set/note.txt"), 2);
-    files::toggle_tag(&f.m, d.at("src/set/pkg/child"), 2);
-    files::toggle_tag(&f.m, d.at("src/set/note.txt.bak"), 0);
-    files::tab_open(&f.m, d.at("src"));
-    REQUIRE(f.wait_listed());
-    files::click_row(&f.m, f.row_of("set"), 0);
-    files::copy_selection(&f.m, cut);
-    files::navigate(&f.m, d.at("dst"));
-    REQUIRE(f.wait_listed());
-    files::paste(&f.m);
-    REQUIRE(wait_for([&] { return f.m.conflicts.len; }));
-    REQUIRE_EQ(fs::path_name(f.m.conflicts[0].target.str()), "set");
-    files::resolve_conflict(&f.m, fs::Resolution::Replace, false);
-    REQUIRE(wait_for([&] { return f.m.conflicts.len; }));
-    files::resolve_conflict(&f.m, fs::Resolution::KeepBoth, true);
-    REQUIRE(wait_for([&] { return !f.m.ops.len; }));
-    String resident, incoming;
-    REQUIRE(read_file(d.at("dst/set/note.txt"), &resident) && resident.str() == "resident");
-    REQUIRE(read_file(d.at("dst/set/note (2).txt"), &incoming) && incoming.str() == "incoming");
-    EXPECT(exists(d.at("src/set/note.txt")) == !cut);
-    REQUIRE(f.m.tags.save());
-    files::TagStore reopened;
-    reopened.file.append(db);
-    EXPECT_EQ(reopened.get(d.at("src/set/note.txt")), cut ? 0 : 2);
-    EXPECT_EQ(reopened.get(d.at("dst/set/note.txt")), 4);
-    EXPECT_EQ(reopened.get(d.at("dst/set/note (2).txt")), 2);
-    EXPECT_EQ(reopened.get(d.at("dst/set/pkg (2)/child")), 4);
-    EXPECT_EQ(reopened.get(d.at("dst/set/pkg/child")), 0);
-    EXPECT_EQ(reopened.get(d.at("dst/set/note.txt.bak")), 1);
-  }
-}
-
-// Resolve by source name, not the native filesystem's child enumeration order.
-static bool run_tag_merge(Fixture& f, fs::OpKind kind, Slice<const Str> src, Str dst) {
-  files::op_launch(&f.m, {.kind = kind, .sources = src, .target = dst}, "Tag fixture");
-  return wait_for([&] {
-    if (f.m.conflicts.len) {
-      Str name = fs::path_name(f.m.conflicts[0].source.str());
-      files::resolve_conflict(&f.m, name == "skip" ? fs::Resolution::Skip :
-                                    name == "note" || name == "link" ? fs::Resolution::KeepBoth : fs::Resolution::Replace,
-                              false);
-    }
-    return !f.m.ops.len || f.m.ops[0]->done;
-  }) && !f.m.ops.len;
-}
-
-TEST(files_tags_r1_partial_siblings) {
-  PrivateOpLoop loop;
-  for (u32 pass = 0; pass < 2; pass++) {
-    Fixture f;
-    ArenaScope scope(scratch());
-    TempDir d("tags-partial"), settings("tags-partial-index");
-    const char* names[] = {"in/", "in/set/", "out/", "out/set/", "in/set/skip", "out/set/skip", "in/set/plain"};
-    make_files(d, names, IW_COUNT(names));
-    f.m.tags.file.append(settings.at("tags.db"));
-    REQUIRE(f.m.tags.set(d.at("in/set/plain"), 2));
-    Str src = d.at("in/set");
-    REQUIRE(run_tag_merge(f, pass ? fs::OpKind::Move : fs::OpKind::Copy, {&src, 1}, d.at("out")));
-    REQUIRE(exists(d.at("out/set/plain")) && exists(d.at("in/set/skip")));
-    EXPECT(exists(d.at("in/set/plain")) == !pass);
-    REQUIRE(f.m.tags.save());
-    files::TagStore reopened;
-    reopened.file.append(settings.at("tags.db"));
-    EXPECT_EQ(reopened.get(d.at("out/set/plain")), 2);
-    EXPECT_EQ(reopened.get(d.at("in/set/plain")), pass ? 0 : 2);
-  }
-}
-
-TEST(files_tags_r1_replaced_leaves_and_final_writer) {
-  PrivateOpLoop loop;
-  Fixture f;
-  ArenaScope scope(scratch());
-  TempDir d("tags-order"), settings("tags-order-index");
-  const char* names[] = {"a/", "a/set/", "b/", "b/set/", "out/", "out/set/", "a/set/marked", "a/set/blank",
-                         "out/set/marked", "out/set/blank", "out/set/note", "a/set/note", "b/set/note (2)"};
-  make_files(d, names, IW_COUNT(names));
-  f.m.tags.file.append(settings.at("tags.db"));
-  f.m.tags.set(d.at("out/set/marked"), 4);
-  f.m.tags.set(d.at("out/set/blank"), 4);
-  f.m.tags.set(d.at("a/set/marked"), 2);
-  f.m.tags.set(d.at("a/set/note"), 2);
-  f.m.tags.set(d.at("b/set/note (2)"), 4);
-  Str sources[] = {d.at("a/set"), d.at("b/set")};
-  REQUIRE(run_tag_merge(f, fs::OpKind::Copy, {sources, 2}, d.at("out")));
-  String bytes;
-  REQUIRE(read_file(d.at("out/set/note (2)"), &bytes) && bytes.str() == "b/set/note (2)");
-  REQUIRE(f.m.tags.save());
-  files::TagStore reopened;
-  reopened.file.append(settings.at("tags.db"));
-  EXPECT_EQ(reopened.get(d.at("out/set/marked")), 2);
-  EXPECT_EQ(reopened.get(d.at("out/set/blank")), 0);
-  EXPECT_EQ(reopened.get(d.at("out/set/note (2)")), 4);
-}
-
-TEST(files_tags_r1_trailing_separator) {
-  PrivateOpLoop loop;
-  Fixture f;
-  ArenaScope scope(scratch());
-  TempDir d("tags-trailing");
-  const char* names[] = {"in/", "in/set/", "in/set/child", "out/", "out/setchild"};
-  make_files(d, names, IW_COUNT(names));
-  f.m.tags.set(d.at("in/set/child"), 2);
-  f.m.tags.set(d.at("out/setchild"), 4);
-  Str source = d.at("in/set/");
-  REQUIRE(run_tag_merge(f, fs::OpKind::Copy, {&source, 1}, d.at("out")));
-  REQUIRE(exists(d.at("out/set/child")));
-  EXPECT_EQ(f.m.tags.get(d.at("out/set/child")), 2);
-  EXPECT_EQ(f.m.tags.get(d.at("out/setchild")), 4);
-}
-
-TEST(files_tags_r1_nested_link) {
-  PrivateOpLoop loop;
-  Fixture f;
-  ArenaScope scope(scratch());
-  TempDir d("tags-link");
-  const char* names[] = {"in/", "in/set/", "out/", "out/set/", "out/set/link/", "target/", "target/child"};
-  make_files(d, names, IW_COUNT(names));
-  REQUIRE(make_dir_link(d.at("in/set/link"), d.at("target")));
-  f.m.tags.set(d.at("in/set/link"), 1);
-  f.m.tags.set(d.at("in/set/link/child"), 2);
-  Str source = d.at("in/set");
-  REQUIRE(run_tag_merge(f, fs::OpKind::Copy, {&source, 1}, d.at("out")));
-  REQUIRE(is_dir_link(stat_of(d.at("out/set/link (2)"))));
-  EXPECT_EQ(f.m.tags.get(d.at("out/set/link (2)")), 1);
-  EXPECT_EQ(f.m.tags.get(d.at("out/set/link (2)/child")), 0);
-}
-
-TEST(files_tags_r1_trash_undo_receipts) {
-  ArenaScope scope(scratch());
-  TempDir d("tags-fake-trash");
-  files::TagStore tags;
-  Str original = d.at("note"), token = d.at("private-token"), restored = d.at("note (2)");
-  files::OpRecord trash, undo;
-  trash.kind = fs::OpKind::Trash;
-  trash.sources.push(String(original));
-  undo.kind = fs::OpKind::Restore;
-  undo.sources.push(String(token));
-  tags.set(original, 2);
-  files::apply_tag_results(tags, trash, {.trashed = {&token, 1}});
-  EXPECT_EQ(tags.get(original), 0);
-  tags.set(original, 4);
-  fs::OpTransfer t{.source = token, .actual_destination = restored, .sequence = 1};
-  files::apply_tag_results(tags, undo, {.path = restored, .transfers = {&t, 1}, .completed_sources = {&token, 1}});
-  EXPECT_EQ(tags.get(original), 4);
-  EXPECT_EQ(tags.get(restored), 2);
-}
-
 TEST(files_ordered_restore_destinations) {
   PrivateOpLoop loop;
   ArenaScope scope(scratch());
-  TempDir d("ordered-restore"), settings("ordered-restore-index");
+  TempDir d("ordered-restore");
   Str sources[] = {d.at("token-a"), d.at("missing"), d.at("token-b")};
   Str targets[] = {d.at("a"), d.at("unused"), d.at("b")};
   REQUIRE(write_file(sources[0], "from A") && write_file(sources[2], "from B"));
   REQUIRE(write_file(targets[0], "resident A") && write_file(targets[2], "resident B") && write_file(d.at("a (2)"), "another"));
-  files::TagStore tags;
-  tags.file.append(settings.at("tags.db"));
-  tags.set(d.at("unrelated"), 1);
   BareOp b;
   b.op.opts = {.kind = fs::OpKind::Restore, .sources = {sources, 3}, .targets = {targets, 3},
-               .conflicts = fs::Resolution::KeepBoth};
-  EXPECT(!files::needs_tag_transfers(tags, b.op.opts));
-  tags.set(sources[0], 2);
-  tags.set(sources[2], 4);
-  tags.set(targets[0], 1);
-  tags.set(targets[2], 1);
-  b.op.opts.record_transfers = files::needs_tag_transfers(tags, b.op.opts);
-  REQUIRE(b.op.opts.record_transfers);
+               .record_transfers = true, .conflicts = fs::Resolution::KeepBoth};
   // Substitute only the native restore action: move ordinary generated files within this root.
   fs::op_restore<fs::os_rename>(&b.op);
   REQUIRE_EQ(b.op.result.failed, 1u);  // the missing token made no placement
@@ -2039,34 +1668,22 @@ TEST(files_ordered_restore_destinations) {
   Str a = d.at("a (3)"), bb = d.at("b (2)");
   EXPECT(fs::fs_same_path(b.op.transfers[0].actual_destination, a));
   EXPECT(fs::fs_same_path(b.op.transfers[1].actual_destination, bb));
-  files::OpRecord restore;
-  restore.kind = fs::OpKind::Restore;
-  files::apply_tag_results(tags, restore, {.path = b.op.result.path, .transfers = {b.op.transfers.data, b.op.transfers.len}});
-  REQUIRE(tags.save());
-  files::TagStore reopened;
-  reopened.file.append(settings.at("tags.db"));
   String bytes_a, bytes_b;
-  EXPECT(read_file(a, &bytes_a) && bytes_a.str() == "from A" && reopened.get(a) == 2);
-  EXPECT(read_file(bb, &bytes_b) && bytes_b.str() == "from B" && reopened.get(bb) == 4);
-  EXPECT(reopened.get(sources[0]) == 0 && reopened.get(sources[2]) == 0);
-  EXPECT(reopened.get(targets[0]) == 1 && reopened.get(targets[2]) == 1);
+  EXPECT(read_file(a, &bytes_a) && bytes_a.str() == "from A");
+  EXPECT(read_file(bb, &bytes_b) && bytes_b.str() == "from B");
 }
 
 static void check_partial_move_retirements(bool record) {
   PrivateOpLoop loop;
   ArenaScope scope(scratch());
   Str entries[] = {"out/set/plain", "out/set/held", "out/set/sub/child", "out/set/sub", "out/set", "out",
-                   "set/plain", "set/held", "set/sub/child", "set/sub", "set", "tags.db", "tags.db.lock"};
-  OwnedOpFolder d("tags-partial-cleanup", {entries, IW_COUNT(entries)});
+                   "set/plain", "set/held", "set/sub/child", "set/sub", "set"};
+  OwnedOpFolder d("partial-cleanup", {entries, IW_COUNT(entries)});
   REQUIRE(d.root.len());
-  Str src = d.at("set"), out = d.at("out"), db = d.at("tags.db");
+  Str src = d.at("set"), out = d.at("out");
   REQUIRE(make_dir(src) && make_dir(out) && make_dir(d.at("set/sub")));
   REQUIRE(write_file(d.at("set/plain"), "plain bytes") && write_file(d.at("set/held"), "held bytes") &&
           write_file(d.at("set/sub/child"), "child bytes"));
-  files::TagStore tags;
-  tags.file.append(db);
-  REQUIRE(tags.set(src, 1) && tags.set(d.at("set/plain"), 2) && tags.set(d.at("set/held"), 4) &&
-          tags.set(d.at("set/sub/child"), 1));
   BareOp b;
   b.op.opts = {.kind = fs::OpKind::Move, .sources = {&src, 1}, .target = out, .record_transfers = record};
   constexpr auto across = [](Str, Str, bool, fs::OsResult* r) {
@@ -2090,20 +1707,6 @@ static void check_partial_move_retirements(bool record) {
     EXPECT_EQ(b.op.transfers.len, 0u);
     return;
   }
-  files::OpRecord move;
-  move.kind = fs::OpKind::Move;
-  files::apply_tag_results(tags, move, {.transfers = {b.op.transfers.data, b.op.transfers.len}});
-  REQUIRE(tags.save());
-  files::TagStore reopened;
-  reopened.file.append(db);
-  EXPECT_EQ(reopened.get(d.at("set/plain")), 0);
-  EXPECT_EQ(reopened.get(d.at("set/held")), 4);
-  EXPECT_EQ(reopened.get(src), 1);
-  EXPECT_EQ(reopened.get(d.at("out/set/plain")), 2);
-  EXPECT_EQ(reopened.get(d.at("out/set/held")), 4);
-  EXPECT_EQ(reopened.get(d.at("out/set")), 1);
-  EXPECT_EQ(reopened.get(d.at("set/sub/child")), 0);
-  EXPECT_EQ(reopened.get(d.at("out/set/sub/child")), 1);
   REQUIRE_EQ(b.op.transfers.len, 1u);
   const fs::OpTransfer& t = b.op.transfers[0];
   EXPECT(fs::fs_same_path(t.source, src) && fs::fs_same_path(t.actual_destination, d.at("out/set")));
@@ -2125,14 +1728,10 @@ TEST(files_partial_move_retirements) {
 TEST(files_transfers_interrupted_new_subtree) {
   PrivateOpLoop loop;
   ArenaScope scope(scratch());
-  Str names[] = {"out/ok", "out/fail", "out", "new/ok", "new/fail", "new", "tags.db", "tags.db.lock"};
+  Str names[] = {"out/ok", "out/fail", "out", "new/ok", "new/fail", "new"};
   OwnedOpFolder d("interrupted-copy", {names, IW_COUNT(names)});
   REQUIRE(d.root.len() && make_dir(d.at("new")));
   REQUIRE(write_file(d.at("new/ok"), "arrived") && write_file(d.at("new/fail"), "not copied"));
-  files::TagStore tags;
-  tags.file.append(d.at("tags.db"));
-  REQUIRE(tags.set(d.at("new/ok"), 2) && tags.set(d.at("new/fail"), 4));
-  REQUIRE(tags.set(d.at("new"), 1) && tags.set(d.at("out"), 4));
   // Use the real entries but fix their order and inject an unsupported entry on the copy walk.
   constexpr auto fault = [](fs::Op* op, Str path, bool details, Slice<fs::Entry>* entries, fs::OsResult* r) {
     if (!fs::op_read_dir(op, path, details, entries, r)) return false;
@@ -2149,52 +1748,17 @@ TEST(files_transfers_interrupted_new_subtree) {
   REQUIRE(b.op.result.error == fs::Error::Unsupported);
   REQUIRE(text_of(d.at("out/ok")).str() == "arrived" && !exists(d.at("out/fail")));
   for (const fs::OpTransfer& t : b.op.transfers) EXPECT(!t.merged_dir);
-  files::OpRecord copy;
-  files::apply_tag_results(tags, copy, {.transfers = b.op.transfers.slice()});
-  REQUIRE(tags.save());
-  files::TagStore reopened;
-  reopened.file.append(d.at("tags.db"));
-  EXPECT_EQ(reopened.get(d.at("out")), 1);
-  EXPECT_EQ(reopened.get(d.at("out/ok")), 2);
-  EXPECT_EQ(reopened.get(d.at("out/fail")), 0);
-}
-
-TEST(files_transfers_tag_edited_while_pending) {
-  PrivateOpLoop loop;
-  ArenaScope scope(scratch());
-  Str names[] = {"item", "out/item", "out/item (2)", "out", "tags.db", "tags.db.lock"};
-  OwnedOpFolder d("late-tag", {names, IW_COUNT(names)});
-  REQUIRE(d.root.len() && make_dir(d.at("out")));
-  Str src = d.at("item");
-  REQUIRE(write_file(src, "incoming") && write_file(d.at("out/item"), "resident"));
-  Fixture f;
-  f.m.tags.file.append(d.at("tags.db"));
-  auto* r = files::op_launch(&f.m, {.kind = fs::OpKind::Move, .sources = {&src, 1}, .target = d.at("out")}, "Move");
-  REQUIRE(wait_for([&] { return f.m.conflicts.len; }));
-  EXPECT(!r->op->opts.record_transfers);
-  files::toggle_tag(&f.m, src, 1);
-  files::resolve_conflict(&f.m, fs::Resolution::KeepBoth, false);
-  REQUIRE(wait_for([&] { return !f.m.ops.len; }));
-  REQUIRE(!exists(src) && text_of(d.at("out/item (2)")).str() == "incoming");
-  REQUIRE(f.m.tags.save());
-  files::TagStore reopened;
-  reopened.file.append(d.at("tags.db"));
-  EXPECT_EQ(reopened.get(src), 0);
-  EXPECT_EQ(reopened.get(d.at("out/item (2)")), 2);
-  EXPECT_EQ(reopened.get(d.at("out/item")), 0);
 }
 
 TEST(files_transfers_distinct_last_writer) {
   PrivateOpLoop loop;
   ArenaScope scope(scratch());
-  Str names[] = {"a/x", "a/hold", "a", "b/x", "b", "out/x", "out/hold", "out", "tags.db", "tags.db.lock"};
+  Str names[] = {"a/x", "a/hold", "a", "b/x", "b", "out/x", "out/hold", "out"};
   OwnedOpFolder d("distinct-writers", {names, IW_COUNT(names)});
   REQUIRE(d.root.len() && make_dir(d.at("a")) && make_dir(d.at("b")) && make_dir(d.at("out")));
   Str a[] = {d.at("a/x"), d.at("a/hold")}, b = d.at("b/x"), x = d.at("out/x");
   REQUIRE(write_file(a[0], "A") && write_file(a[1], "held") && write_file(b, "B") && write_file(d.at("out/hold"), "gate"));
   Fixture f;
-  f.m.tags.file.append(d.at("tags.db"));
-  REQUIRE(f.m.tags.set(a[0], 2) && f.m.tags.set(b, 4));
   auto* first = files::op_launch(&f.m, {.sources = {a, 2}, .target = d.at("out")}, "First");
   REQUIRE(wait_for([&] { return f.m.conflicts.len; }));
   REQUIRE(text_of(x).str() == "A");
@@ -2208,10 +1772,7 @@ TEST(files_transfers_distinct_last_writer) {
   REQUIRE(wait_for([&] { return !f.m.ops.len; }));
   screen.act();
   EXPECT(!screen.query_by_text("Waiting for First"));
-  REQUIRE(text_of(x).str() == "B" && f.m.tags.save());
-  files::TagStore reopened;
-  reopened.file.append(d.at("tags.db"));
-  EXPECT_EQ(reopened.get(x), 4);
+  REQUIRE(text_of(x).str() == "B");
 }
 
 TEST(files_transfers_disjoint_while_waiting) {
@@ -2240,7 +1801,7 @@ TEST(files_transfers_whole_subtree_link) {
   PrivateOpLoop loop;
   ArenaScope scope(scratch());
   Str names[] = {"in/set/link", "out/set/link", "in/set", "out/set", "in/target/x", "out/target/x",
-                 "in/target", "out/target", "in", "out", "tags.db", "tags.db.lock"};
+                 "in/target", "out/target", "in", "out"};
   OwnedOpFolder d("whole-link", {names, IW_COUNT(names)});
   REQUIRE(d.root.len() && make_dir(d.at("in")) && make_dir(d.at("out")) && make_dir(d.at("in/set")) &&
           make_dir(d.at("in/target")) && make_dir(d.at("out/target")));
@@ -2255,18 +1816,10 @@ TEST(files_transfers_whole_subtree_link) {
   REQUIRE(make_symlink(d.at("in/set/link"), "../target", true));
 #endif
   Fixture f;
-  f.m.tags.file.append(d.at("tags.db"));
-  REQUIRE(f.m.tags.set(d.at("in/set/link"), 1) && f.m.tags.set(d.at("in/set/link/x"), 4));
   Str src = d.at("in/set");
   files::op_launch(&f.m, {.sources = {&src, 1}, .target = d.at("out")}, "Copy");
   REQUIRE(wait_for([&] { return !f.m.ops.len; }));
   REQUIRE(text_of(d.at("in/set/link/x")).str() == "original" && text_of(d.at("out/set/link/x")).str() == "different");
-  REQUIRE(f.m.tags.save());
-  files::TagStore reopened;
-  reopened.file.append(d.at("tags.db"));
-  EXPECT_EQ(reopened.get(d.at("in/set/link/x")), 4);
-  EXPECT_EQ(reopened.get(d.at("out/set/link")), 1);
-  EXPECT_EQ(reopened.get(d.at("out/set/link/x")), 0);
 }
 
 TEST(files_transfer_r1_partial_history) {
@@ -2329,11 +1882,13 @@ TEST(files_transfer_r1_late_link_boundary) {
   fs::fs_store(&fs::g_fs_test_op_hook, (void (*)(u32, Str))nullptr);
   observing = nullptr;
   REQUIRE(!b.op.result.failed && is_dir_link(stat_of(d.at("out/set/link"))));
-  files::TagStore tags;
-  tags.set(d.at("set/link/under"), 4);
-  files::OpRecord copy;
-  files::apply_tag_results(tags, copy, {.transfers = b.op.transfers.slice()});
-  EXPECT_EQ(tags.get(d.at("out/set/link/under")), 0);
+  for (const fs::OpTransfer& t : b.op.transfers) {
+    if (t.merged_dir || t.incomplete_dir || !fs::fs_inside(d.at("set/link/under"), t.source)) continue;
+    bool bounded = (t.flags & fs::EntryLink) != 0;
+    for (Str link : t.link_roots)
+      if (fs::fs_inside(d.at("set/link/under"), link)) bounded = true;
+    EXPECT(bounded);
+  }
 }
 
 #if IW_OS_WINDOWS
@@ -4686,198 +4241,165 @@ TEST(files_preview_folder_location_after_places_load) {
   }
 }
 
-TEST(files_ui_tags_on_preview_card_and_sidebar) {
+TEST(files_ui_bookmarks_sidebar_controls_and_missing_target) {
   PrivateOpLoop loop;
   Fixture f;
   ArenaScope scope(scratch());
-  TempDir d("files-ui-tags");
-  const char* names[] = {"docs/", "notes.txt"};
+  TempDir d("files-ui-bookmarks");
+  const char* names[] = {"docs/", "docs/readme.txt", "projects/", "projects/app.txt", "temp_dir/", "notes.txt"};
   make_files(d, names, IW_COUNT(names));
   auto& home = f.m.places.emplace();
   home.kind = fs::PlaceKind::Home;
-  home.name.append("Tag samples");
+  home.name.append("Root");
   home.path.append(d.str());
   files::tab_open(&f.m, d.str());
   REQUIRE(f.wait_listed());
   files::set_preview(&f.m, true);
-  files::set_view_mode(&f.m, files::ViewMode::Grid);
   files::click_row(&f.m, f.row_of("notes.txt"), 0);
   g_ui_model = &f.m;
-  const char* shots = getenv("IW_FILES_TAG_SHOTS");
-  ui::testing::Screen s(ui::testing::ScreenOptions{.viewport = {1280, 820}, .pixels = shots && *shots});
+  ui::testing::Screen s({.viewport = {1280, 820}});
   s.on_error = [](const char* msg) { test::fail(__FILE__, __LINE__, "%s", msg); };
   g_ui_rt = &s.rt;
-  files::window_theme(s.rt.theme);
-  s.rt.theme.set_mode(ThemeMode::Light);
   s.mount(FilesPage);
   s.act();
   using ui::testing::Role;
-  s.click(s.get_by_role(Role::Button, "Toggle Work tag"));
-  const Attr* pressed = find_attr(s.get_by_role(Role::Button, "Toggle Work tag"), "aria-pressed");
-  EXPECT(pressed && pressed->value == "true");
-  Element* card = s.get_by_role(Role::Option, "notes.txt");
-  REQUIRE(card);
-  EXPECT(find(ui::testing::text_content(card).str(), "Work") >= 0);
-  if (shots && *shots) EXPECT(shot_save(s, cstr(shots), "tags-light.png"));
-  s.click(s.get_by_role(Role::Button, "Filter by Work tag"));
-  EXPECT_EQ(f.rows().str(), "notes.txt");
-  EXPECT_EQ(ui::testing::value(s.get_by_role(Role::Textbox, "Filter")), "tag:work");
-  if (shots && *shots) {
-    s.rt.theme.set_mode(ThemeMode::Dark);
-    EXPECT(shot_save(s, cstr(shots), "tags-filter-dark.png"));
-  }
-  s.click(s.get_by_role(Role::Button, "Toggle Work tag"));
-  EXPECT_EQ(f.view()->count(), 0u);
-  s.click(s.get_by_role(Role::Button, "Filter by Work tag"));
-  EXPECT_EQ(f.rows().str(), "docs notes.txt");
-  s.ui.unmount();
-}
 
-TEST(files_ui_tags_r1_tab_round_trip) {
-  PrivateOpLoop loop;
-  Fixture f;
-  ArenaScope scope(scratch());
-  TempDir d("tags-tabs");
-  const char* names[] = {"a/", "b/", "a/plain", "a/tagged"};
-  make_files(d, names, IW_COUNT(names));
-  f.m.tags.set(d.at("a/tagged"), 2);
-  files::tab_open(&f.m, d.at("a"));
-  REQUIRE(f.wait_listed());
-  g_ui_model = &f.m;
-  ui::testing::Screen s({.viewport = {980, 500}});
-  g_ui_rt = &s.rt;
-  s.mount(FilesPage);
+  // Tags are completely gone from sidebar, preview pane, and filter tooltip.
+  EXPECT(s.query_by_role(Role::Group, "Tags") == nullptr);
+  EXPECT(s.query_by_text("Tags") == nullptr);
+  Element* filter_el = s.get_by_role(Role::Textbox, "Filter");
+  const Attr* filter_title = find_attr(filter_el, "title");
+  EXPECT(!filter_title || find(filter_title->value, "tag:") < 0);
+  // Bookmarks section starts hidden while empty.
+  EXPECT(s.query_by_role(Role::Group, "Bookmarks") == nullptr);
+
+  // Path bar bookmark toggle pins the current folder and activates the sidebar bookmark row.
+  Element* toggle = s.get_by_test_id("bookmark-toggle");
+  REQUIRE(toggle);
+  EXPECT(find_attr(toggle, "aria-pressed")->value == "false");
+  s.click(toggle);
+  toggle = s.get_by_test_id("bookmark-toggle");
+  EXPECT(find_attr(toggle, "aria-pressed")->value == "true");
+  EXPECT(find_attr(toggle, "aria-label")->value == "Remove Bookmark");
+  Element* bm_group = s.get_by_role(Role::Group, "Bookmarks");
+  REQUIRE(bm_group);
+  Element* root_bm = s.within(bm_group).get_by_role(Role::Button, fs::path_name(d.str()));
+  REQUIRE(root_bm);
+  EXPECT(find_attr(root_bm, "data-active") != nullptr);
+
+  // Folder row context menu adds "docs" to Bookmarks; opening it again offers "Remove Bookmark".
+  files::click_row(&f.m, f.row_of("docs"), 0);
   s.act();
-  using ui::testing::Role;
-  auto work = [&] { return s.get_by_role(Role::Button, "Filter by Work tag"); };
-  s.click(work());
-  REQUIRE_EQ(f.rows().str(), "tagged");
-  files::tab_open(&f.m, d.at("b"));
-  REQUIRE(f.wait_listed());
-  files::tab_activate(&f.m, 0);
+  files::menu_open(&f.m, {320, 220}, true);
   s.act();
-  auto check = [&](bool active) {
-    const Attr* pressed = find_attr(work(), "aria-pressed");
-    EXPECT(pressed && pressed->value == (active ? Str("true") : Str("false")));
-    EXPECT_EQ(ui::testing::value(s.get_by_role(Role::Textbox, "Filter")), active ? Str("tag:work") : Str());
-    EXPECT_EQ(f.rows().str(), active ? Str("tagged") : Str("plain tagged"));
-  };
-  check(false);  // the Files model returns to tabs unfiltered
-  s.click(work());
-  check(true);
-  s.click(work());
-  check(false);
-  s.ui.unmount();
-}
-
-TEST(files_ui_tags_read_only_windowed_cards) {
-  PrivateOpLoop loop;
-  Fixture f;
-  ArenaScope scope(scratch());
-  TempDir d("files-tag-window");
-  for (u32 i = 0; i < 240; i++) {
-    char name[24];
-    snprintf(name, sizeof name, "item%03u.txt", i);
-    REQUIRE(write_file(d.at(cstr(name)), "x"));
-  }
-  files::toggle_tag(&f.m, d.at("item239.txt"), 0);
-  files::set_view_mode(&f.m, files::ViewMode::Grid);
-  u32 before = g_files_tag_reads;
-  files::tab_open(&f.m, d.str());
-  REQUIRE(f.wait_listed());
-  EXPECT_EQ(g_files_tag_reads, before);
-  g_ui_model = &f.m;
-  ui::testing::Screen s({.viewport = {980, 500}});
-  g_ui_rt = &s.rt;
-  s.mount(FilesPage);
+  s.click(s.get_by_role(Role::MenuItem, "Add to Bookmarks"));
+  EXPECT(files::is_bookmarked(&f.m, d.at("docs")));
+  files::menu_open(&f.m, {320, 220}, true);
   s.act();
-  EXPECT(g_files_tag_reads > before && g_files_tag_reads - before < f.view()->count());
-  EXPECT(!s.query_by_role(ui::testing::Role::Option, "item239.txt"));
-  s.click(s.get_by_role(ui::testing::Role::Button, "Filter by Important tag"));
-  EXPECT_EQ(f.rows().str(), "item239.txt");
-  Element* card = s.get_by_role(ui::testing::Role::Option, "item239.txt");
-  REQUIRE(card);
-  EXPECT(find(ui::testing::text_content(card).str(), "Important") >= 0);
+  EXPECT(s.query_by_role(Role::MenuItem, "Remove Bookmark") != nullptr);
+  files::menu_close(&f.m);
+  s.act();
+
+  // Folder background / Folder actions menu offers "Remove Bookmark" for the bookmarked current folder.
+  files::menu_open(&f.m, {320, 220}, false);
+  s.act();
+  EXPECT(s.query_by_role(Role::MenuItem, "Remove Bookmark") != nullptr);
+  files::menu_close(&f.m);
+  s.act();
+
+  // Bookmark a third folder via model/menu, then verify sidebar click navigation, active highlight,
+  // and middle-click open in new background tab.
+  REQUIRE(files::bookmark_add(&f.m, d.at("projects")));
+  s.act();
+  bm_group = s.get_by_role(Role::Group, "Bookmarks");
+  Element* docs_bm = s.within(bm_group).get_by_role(Role::Button, "docs");
+  REQUIRE(docs_bm);
+  s.click(docs_bm);
+  REQUIRE(f.wait_listed());
+  s.act();
+  EXPECT(files::same_path(f.view()->path.str(), d.at("docs")));
+  bm_group = s.get_by_role(Role::Group, "Bookmarks");
+  EXPECT(find_attr(s.within(bm_group).get_by_role(Role::Button, "docs"), "data-active") != nullptr);
+  EXPECT(find_attr(s.within(bm_group).get_by_role(Role::Button, "projects"), "data-active") == nullptr);
+
+  // Middle-clicking a bookmark opens it in a new background tab.
+  Element* proj_bm = s.within(bm_group).get_by_role(Role::Button, "projects");
+  REQUIRE(proj_bm);
+  s.press(proj_bm, platform::MouseButton::Middle);
+  REQUIRE(wait_for([&] { return f.m.tabs.len == 2 && f.m.tabs[1]->view && f.m.tabs[1]->view->phase == files::Phase::Done; }));
+  EXPECT_EQ(f.m.active, 0u);
+  EXPECT(files::same_path(f.m.tabs[1]->view->path.str(), d.at("projects")));
+  files::tab_close(&f.m, 1);
+  s.act();
+
+  // Sidebar bookmark context menu: Move down / Move up / Remove.
+  bm_group = s.get_by_role(Role::Group, "Bookmarks");
+  Element* first_bm = s.within(bm_group).get_by_role(Role::Button, fs::path_name(d.str()));
+  s.press(first_bm, platform::MouseButton::Right);
+  Element* move_up = s.get_by_role(Role::MenuItem, "Move up");
+  Element* move_down = s.get_by_role(Role::MenuItem, "Move down");
+  EXPECT(find_attr(move_up, "aria-disabled") != nullptr);
+  EXPECT(find_attr(move_down, "aria-disabled") == nullptr);
+  s.click(move_down);
+  EXPECT(files::same_path(f.m.bookmarks[0].str(), d.at("docs")));
+  EXPECT(files::same_path(f.m.bookmarks[1].str(), d.str()));
+
+  // Right-click last bookmark ("projects"): Move down disabled, Move up moves it up.
+  bm_group = s.get_by_role(Role::Group, "Bookmarks");
+  proj_bm = s.within(bm_group).get_by_role(Role::Button, "projects");
+  s.press(proj_bm, platform::MouseButton::Right);
+  EXPECT(find_attr(s.get_by_role(Role::MenuItem, "Move down"), "aria-disabled") != nullptr);
+  s.click(s.get_by_role(Role::MenuItem, "Move up"));
+  EXPECT(files::same_path(f.m.bookmarks[1].str(), d.at("projects")));
+
+  // Right-click "projects" and Remove.
+  bm_group = s.get_by_role(Role::Group, "Bookmarks");
+  proj_bm = s.within(bm_group).get_by_role(Role::Button, "projects");
+  s.press(proj_bm, platform::MouseButton::Right);
+  s.click(s.get_by_role(Role::MenuItem, "Remove"));
+  EXPECT(!files::is_bookmarked(&f.m, d.at("projects")));
+
+  // Missing/deleted bookmark target: shows a status error without crashing and preserves current folder.
+  REQUIRE(files::bookmark_add(&f.m, d.at("temp_dir")));
+  s.act();
+  // Remove temp_dir from disk while currently inside docs/.
+  remove_tree(d.at("temp_dir"));
+  bm_group = s.get_by_role(Role::Group, "Bookmarks");
+  Element* missing_bm = s.within(bm_group).get_by_role(Role::Button, "temp_dir");
+  REQUIRE(missing_bm);
+  s.click(missing_bm);
+  REQUIRE(wait_for([&] { return f.m.status_error && find(f.m.status.str(), "Cannot open") >= 0; }));
+  s.act();
+  EXPECT(files::same_path(f.view()->path.str(), d.at("docs")));
+  EXPECT(s.query_by_test_id("status-dismiss") != nullptr);
+
+  // Command palette: Bookmark selected folder + Bookmarks group jump.
+  files::navigate(&f.m, d.str());
+  REQUIRE(f.wait_listed());
+  files::click_row(&f.m, f.row_of("projects"), 0);
+  s.act();
+  s.key(platform::Key::K, platform::ModCtrl);
+  s.act();
+  Element* pal = s.get_by_test_id("command-palette");
+  REQUIRE(pal);
+  Element* pal_in = s.within(pal).get_by_role(Role::Combobox);
+  s.type(pal_in, "Bookmark selected");
+  s.key(platform::Key::Enter);
+  s.act();
+  EXPECT(files::is_bookmarked(&f.m, d.at("projects")));
+
+  // Reopen palette and jump to the newly bookmarked "projects" folder.
+  s.key(platform::Key::K, platform::ModCtrl);
+  s.act();
+  pal = s.get_by_test_id("command-palette");
+  pal_in = s.within(pal).get_by_role(Role::Combobox);
+  s.type(pal_in, "projects");
+  s.key(platform::Key::Enter);
+  REQUIRE(f.wait_listed());
+  s.act();
+  EXPECT(files::same_path(f.view()->path.str(), d.at("projects")));
+
   s.ui.unmount();
-}
-
-// Until the scope ends: the test's thread is the UI thread for files_tag_load, and the other threads'
-// maps of tags.db wait at the gate.
-struct TagMapGate {
-  TagMapGate() {
-    t_files_tag_ui = true;
-    hold(true);
-  }
-  ~TagMapGate() {
-    hold(false);
-    t_files_tag_ui = false;
-  }
-  static void hold(bool on) {
-    MutexLock lock(g_files_tag_gate.mu);
-    g_files_tag_gate.hold = on;
-    if (!on) cond_wake_all(&g_files_tag_gate.cv);
-  }
-};
-
-// tags.db opens on a worker (tags_open_start), never on the UI thread: a profile on a share that
-// stopped answering no longer holds the first frame. Until it is open no tag shows, and the tag
-// clicks and a move made meanwhile wait for it; then they apply in order, the tag: filter filters
-// again and they are saved. Every tag showed off, so a click added its tag: c.txt keeps Important.
-TEST(files_tags_open_off_ui_thread) {
-  PrivateOpLoop loop;
-  ArenaScope scope(scratch());
-  TempDir d("tags-open"), settings("tags-open-index");
-  Str db = settings.at("tags.db");
-  const char* names[] = {"in/", "a.txt", "b.txt", "c.txt"};
-  make_files(d, names, IW_COUNT(names));
-  {
-    files::TagStore seed;
-    seed.file.append(db);
-    REQUIRE(seed.set(d.at("a.txt"), 2) && seed.set(d.at("b.txt"), 4) && seed.set(d.at("c.txt"), 1) && seed.save());
-  }
-  Fixture f;
-  f.m.tags.file.append(db);
-  files::persist_start(&f.m, Str(), {});
-  u32 ui_maps = g_files_tag_ui_maps;
-  {
-    TagMapGate gate;
-    files::tags_open_start(&f.m);
-    files::set_view_mode(&f.m, files::ViewMode::Grid);
-    files::tab_open(&f.m, d.str());
-    REQUIRE(f.wait_listed());
-    g_ui_model = &f.m;
-    ui::testing::Screen s({.viewport = {980, 500}});
-    s.on_error = [](const char* msg) { test::fail(__FILE__, __LINE__, "%s", msg); };
-    g_ui_rt = &s.rt;
-    s.mount(FilesPage);
-    s.act();
-    auto card = [&](Str name) { return ui::testing::text_content(s.get_by_role(ui::testing::Role::Option, name)); };
-    EXPECT(find(card("b.txt").str(), "Personal") < 0);  // b.txt's tag shows once the index is open
-    files::set_filter(&f.m, "tag:personal");
-    EXPECT_EQ(f.rows().str(), "");
-    files::toggle_tag(&f.m, d.at("a.txt"), 0);
-    Str a = d.at("a.txt");
-    files::start_transfer(&f.m, {&a, 1}, d.at("in"), true, fs::Resolution::Ask);
-    REQUIRE(wait_for([&] { return !f.m.ops.len; }));
-    files::toggle_tag(&f.m, d.at("b.txt"), 0);
-    files::toggle_tag(&f.m, d.at("c.txt"), 0);
-    EXPECT_EQ(f.host.timers.len, 0u);  // nothing to save before the index is open
-    TagMapGate::hold(false);
-    REQUIRE(wait_for([&] { return !f.m.tags.loading; }));
-    s.act();
-    EXPECT_EQ(g_files_tag_ui_maps, ui_maps);
-    EXPECT_EQ(f.rows().str(), "b.txt");
-    String b = card("b.txt");
-    EXPECT(find(b.str(), "Important") >= 0 && find(b.str(), "Personal") >= 0);
-    s.ui.unmount();
-  }
-  EXPECT_EQ(f.m.tags.get(d.at("in/a.txt")), 3);  // the click on a.txt came before its move
-  EXPECT_EQ(f.m.tags.get(d.at("a.txt")), 0);
-  EXPECT_EQ(f.m.tags.get(d.at("b.txt")), 5);
-  EXPECT_EQ(f.m.tags.get(d.at("c.txt")), 1);
-  EXPECT_EQ(f.run_timers(), 1u);
-  EXPECT_EQ(stored_tag(db, d.at("in/a.txt")), 3);
-  EXPECT_EQ(stored_tag(db, d.at("b.txt")), 5);
 }
 
 // A two-texel glyph samples full ink and no ink on the same flat part of the actual label.
@@ -8241,7 +7763,7 @@ static bool palette_render(const RenderEntry& r) {
 static bool app_render(const RenderEntry& r) {
   static const AnyFn fns[] = {
       (AnyFn)FilesPage,          (AnyFn)files::TabBar,     (AnyFn)files::FileTab,       (AnyFn)files::Sidebar,
-      (AnyFn)files::Places,      (AnyFn)files::Recent,     (AnyFn)files::Drives,        (AnyFn)files::TagSection,
+      (AnyFn)files::Places,      (AnyFn)files::Bookmarks,  (AnyFn)files::Recent,        (AnyFn)files::Drives,
       (AnyFn)files::FolderTree,  (AnyFn)files::Toolbar,    (AnyFn)files::PathBar,       (AnyFn)files::SiblingButton,
       (AnyFn)files::AddressField, (AnyFn)files::FilterBox, (AnyFn)files::SortButton,    (AnyFn)files::FolderBody,
       (AnyFn)files::FileList,    (AnyFn)files::FileGrid,   (AnyFn)files::RenameField,   (AnyFn)files::PreviewPane,
@@ -8418,8 +7940,7 @@ TEST(files_palette_ranking) {
       {"NF", "New folder|Newest first"},
       {"srt", "Sort by name|Sort by date modified|Sort by size|Sort by type|Sort ascending|Sort descending"},
       {"sort by", "Sort by name|Sort by date modified|Sort by size|Sort by type"},
-      {"pa", "Paste|Copy path|Show preview pane|Delete permanently|Filter by Personal tag|Toggle Personal tag|"
-             "Previous tab"},
+      {"pa", "Paste|Copy path|Show preview pane|Delete permanently|Previous tab"},
   };
   for (const Case& c : cases) {
     palette_search(s, c.query);
