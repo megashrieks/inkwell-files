@@ -513,6 +513,7 @@ struct Model {
   u32 drop_view = 0;
 
   String status;  // the last error or notice ("Cannot open X: access denied")
+  u64 status_seq = 0;
   bool status_error = false;
   bool clipboard_notice = false;  // a successful clipboard write, superseded by the next file operation
 
@@ -539,6 +540,7 @@ void unsubscribe(Model* m, u32 id);
 void notify(Model* m, u32 bits);
 // A status message (error: shown in red) until the next one.
 void set_status(Model* m, Str text, bool error);
+void clear_status(Model* m);
 
 // ---------------------------------------------------------------------------------------------
 // Tabs and navigation

@@ -140,6 +140,7 @@ inline void list_key(Model* m, VirtualListHandle list, Event& e) {
       toggle_cursor(m);
       break;
     case Key::Escape:
+      clear_status(m);
       if (m->filter.len()) set_filter(m, "");
       else select_none(m);
       break;

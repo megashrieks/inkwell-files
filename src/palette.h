@@ -713,6 +713,7 @@ inline bool palette_key(Model* m, const PaletteProps& p, Event& e) {
     address_cancel(m);
     if (PaletteRun* r = p.run.ptr()) r->refocus = true;
   }
+  clear_status(m);
   p.open.set(true);
   return true;
 }
