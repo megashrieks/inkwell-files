@@ -8,12 +8,12 @@
 namespace files {
 
 constexpr Str kSideItem =
-    "flex h-8 w-full min-w-0 shrink-0 cursor-default items-center gap-2.5 rounded-none px-2 text-left text-sm "
+    "flex h-6 w-full min-w-0 shrink-0 cursor-default items-center gap-2 rounded-none px-2 text-left text-xs "
     "text-sidebar-foreground outline-none transition-colors hover:bg-primary-text/10 hover:text-primary-text "
     "focus-visible:ring-1 focus-visible:ring-ring data-[active]:bg-primary-text/10 data-[active]:font-medium "
-    "data-[active]:text-primary-text [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground "
+    "data-[active]:text-primary-text [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground "
     "hover:[&_svg]:text-primary-text data-[active]:[&_svg]:text-primary-text";
-constexpr Str kSideHeading = "flex h-7 items-center px-2 text-xs font-semibold text-muted-foreground";
+constexpr Str kSideHeading = "flex h-6 items-center px-2 text-[11px] font-semibold text-muted-foreground";
 
 inline Node* side_section(Ui& ui, Str title, Str label, Node* body) {
   return ui.div("flex flex-col gap-0.5", ui.div(kSideHeading, title), body)->role("group")->aria("label", label);
@@ -202,7 +202,7 @@ inline Node* FolderTree(Ui& ui) {
   StateHandle<bool> open = ui.use_state(false);
   if (!m->tree.len) return nullptr;
   Node* heading = ui.el(Tag::Button,
-                        "flex h-7 w-full items-center gap-1 rounded-none px-2 text-left text-xs font-semibold text-muted-foreground "
+                        "flex h-6 w-full items-center gap-1 rounded-none px-2 text-left text-[11px] font-semibold text-muted-foreground "
                         "outline-none transition-colors hover:text-foreground focus-visible:ring-1 "
                         "focus-visible:ring-ring [&_svg]:size-3.5 [&_svg]:transition-transform "
                         "data-[expanded]:[&_svg]:rotate-90",
@@ -278,8 +278,8 @@ inline Node* TagSection(Ui& ui) {
 inline Node* Sidebar(Ui& ui) {
   Model* m = use_model(ui, ChangedSettings);
   return ui.el(Tag::Aside,
-               "flex w-36 shrink-0 flex-col gap-4 overflow-x-hidden overflow-y-auto border-r border-sidebar-border "
-               "bg-sidebar px-2 py-3 text-sidebar-foreground sm:w-40 md:w-(--sidebar-w) md:px-3",
+               "flex w-36 shrink-0 flex-col gap-2.5 overflow-x-hidden overflow-y-auto border-r border-sidebar-border "
+               "bg-sidebar px-1.5 py-2 text-sidebar-foreground sm:w-40 md:w-(--sidebar-w) md:px-2",
                ui.c(Places), ui.c(Recent), ui.c(Drives), ui.c(TagSection), ui.c(FolderTree))
       ->var("--sidebar-w", ui.fmt("%dpx", (int)m->settings.sidebar))
       ->aria("label", "Sidebar");

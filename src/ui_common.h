@@ -57,26 +57,26 @@ struct KindIcon {
 
 inline KindIcon kind_icon(fs::FileKind k) {
   switch (k) {
-    case fs::FileKind::Folder: return {icons::Folder, "size-4 shrink-0 text-amber-400 fill-amber-400/25"};
-    case fs::FileKind::Text: return {icons::FileText, "size-4 shrink-0 text-muted-foreground"};
-    case fs::FileKind::Document: return {icons::FileText, "size-4 shrink-0 text-blue-400"};
-    case fs::FileKind::Spreadsheet: return {icons::FileSpreadsheet, "size-4 shrink-0 text-green-500"};
-    case fs::FileKind::Presentation: return {icons::Presentation, "size-4 shrink-0 text-orange-400"};
-    case fs::FileKind::Pdf: return {icons::FileText, "size-4 shrink-0 text-red-400"};
-    case fs::FileKind::Image: return {icons::FileImage, "size-4 shrink-0 text-emerald-400"};
-    case fs::FileKind::Audio: return {icons::FileMusic, "size-4 shrink-0 text-fuchsia-400"};
-    case fs::FileKind::Video: return {icons::FileVideoCamera, "size-4 shrink-0 text-rose-400"};
-    case fs::FileKind::Archive: return {icons::FileArchive, "size-4 shrink-0 text-orange-300"};
-    case fs::FileKind::DiskImage: return {icons::Disc, "size-4 shrink-0 text-slate-400"};
-    case fs::FileKind::Code: return {icons::FileCode, "size-4 shrink-0 text-sky-400"};
-    case fs::FileKind::Executable: return {icons::AppWindow, "size-4 shrink-0 text-indigo-400"};
-    case fs::FileKind::Library: return {icons::FileCog, "size-4 shrink-0 text-slate-400"};
-    case fs::FileKind::Font: return {icons::FileType, "size-4 shrink-0 text-violet-400"};
-    case fs::FileKind::Shortcut: return {icons::FileSymlink, "size-4 shrink-0 text-muted-foreground"};
-    case fs::FileKind::Ebook: return {icons::Book, "size-4 shrink-0 text-teal-400"};
+    case fs::FileKind::Folder: return {icons::Folder, "size-3.5 shrink-0 text-amber-400 fill-amber-400/25"};
+    case fs::FileKind::Text: return {icons::FileText, "size-3.5 shrink-0 text-muted-foreground"};
+    case fs::FileKind::Document: return {icons::FileText, "size-3.5 shrink-0 text-blue-400"};
+    case fs::FileKind::Spreadsheet: return {icons::FileSpreadsheet, "size-3.5 shrink-0 text-green-500"};
+    case fs::FileKind::Presentation: return {icons::Presentation, "size-3.5 shrink-0 text-orange-400"};
+    case fs::FileKind::Pdf: return {icons::FileText, "size-3.5 shrink-0 text-red-400"};
+    case fs::FileKind::Image: return {icons::FileImage, "size-3.5 shrink-0 text-emerald-400"};
+    case fs::FileKind::Audio: return {icons::FileMusic, "size-3.5 shrink-0 text-fuchsia-400"};
+    case fs::FileKind::Video: return {icons::FileVideoCamera, "size-3.5 shrink-0 text-rose-400"};
+    case fs::FileKind::Archive: return {icons::FileArchive, "size-3.5 shrink-0 text-orange-300"};
+    case fs::FileKind::DiskImage: return {icons::Disc, "size-3.5 shrink-0 text-slate-400"};
+    case fs::FileKind::Code: return {icons::FileCode, "size-3.5 shrink-0 text-sky-400"};
+    case fs::FileKind::Executable: return {icons::AppWindow, "size-3.5 shrink-0 text-indigo-400"};
+    case fs::FileKind::Library: return {icons::FileCog, "size-3.5 shrink-0 text-slate-400"};
+    case fs::FileKind::Font: return {icons::FileType, "size-3.5 shrink-0 text-violet-400"};
+    case fs::FileKind::Shortcut: return {icons::FileSymlink, "size-3.5 shrink-0 text-muted-foreground"};
+    case fs::FileKind::Ebook: return {icons::Book, "size-3.5 shrink-0 text-teal-400"};
     case fs::FileKind::File: break;
   }
-  return {icons::File, "size-4 shrink-0 text-muted-foreground"};
+  return {icons::File, "size-3.5 shrink-0 text-muted-foreground"};
 }
 
 // The window's root classes (Theme::set_root_classes): the theme's surface and text, and square

@@ -126,11 +126,14 @@ struct MovedSort {
 
 // The theme when the settings name none, or one this build lacks ("theme=bleu").
 constexpr Str kDefaultTheme = "blue";
+constexpr f32 kDefaultSidebar = 188;
+constexpr f32 kLegacyDefaultSidebar = 232;
 
 struct Settings {
   bool show_hidden = false;
   f32 widths[(u32)Column::Count] = {320, 150, 160, 90};  // logical px (Name: its minimum, it fills)
-  f32 sidebar = 232;
+  f32 sidebar = kDefaultSidebar;
+  bool sidebar_custom = false;  // true when explicitly resized (preserves user's width on upgrade)
   ViewMode view = ViewMode::List;
   bool preview = false;  // the preview pane beside the items
   // The window's look, chosen in the theme dialog: a theme saved by its id ("theme=graphite-lime"),
@@ -458,7 +461,7 @@ struct Model {
   Slice<const fs::Entry* const> fixture_folders;
 
   // The list's geometry, from the UI: rows are row_h tall in a viewport list_h tall.
-  f32 row_h = 26;
+  f32 row_h = 24;
   f32 list_h = 600;
   // Bumped by notify: the rows the list shows (rows, sorting, settings, the tab) and their marks
   // (selection, cursor, cut). The list's row versions: it renders rows again only when they change.
@@ -647,6 +650,7 @@ void toggle_tag(Model* m, Str path, u32 tag);
 void set_fuzzy(Model* m, bool on);
 void set_show_hidden(Model* m, bool on);
 void set_column_width(Model* m, Column c, f32 w);
+void set_sidebar_width(Model* m, f32 w);
 void set_view_mode(Model* m, ViewMode mode);
 void set_preview(Model* m, bool on);
 
