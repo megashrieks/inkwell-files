@@ -1713,6 +1713,7 @@ static void folder_moved(Model* m, FolderView* v, Str path) {
   Tab* t = v->tab;
   if (t->view == v && (!t->pending || t->pending->refresh)) start_refresh(m, t);
   else if (t->view == v) v->refresh_skipped = true;  // a navigation lists: see navigate_failed
+  if (t == active_tab(m) && t->view == v) tree_sync_active(m);
   notify(m, ChangedNav | ChangedTabs);
 }
 
@@ -2085,6 +2086,7 @@ void set_show_hidden(Model* m, bool on) {
   clear_status(m);
   m->settings.show_hidden = on;
   tree_reload(m);
+  if (on) tree_sync_active(m);
   for (Tab* t : m->tabs) {
     FolderView* views[] = {t->view, t->pending};
     for (FolderView* v : views) {
@@ -4063,6 +4065,7 @@ bool settings_load(Str path, SavedState* out) {
   bool has_sidebar_custom = false;
   bool sidebar_custom_val = false;
   Str text((const char*)data.data, data.len);
+  if (text.len() >= 3 && (u8)text[0] == 0xEF && (u8)text[1] == 0xBB && (u8)text[2] == 0xBF) text = sub(text, 3);
   for (usize i = 0; i < text.len();) {
     isize nl = find(text, '\n', i);
     usize end = nl < 0 ? text.len() : (usize)nl;

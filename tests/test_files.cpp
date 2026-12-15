@@ -8342,6 +8342,16 @@ TEST(files_settings_sidebar_migration) {
   REQUIRE(files::settings_load(path, &loaded));
   EXPECT_EQ(loaded.settings.sidebar, 232.0f);
   EXPECT(loaded.settings.sidebar_custom);
+
+  // Leading UTF-8 BOM must not drop the first key in settings.txt.
+  const u8 bom_bytes[] = {0xEF, 0xBB, 0xBF, 's', 'i', 'd', 'e', 'b', 'a', 'r', '=', '3', '1', '0', '\n',
+                          'h',  'i',  'd',  'd', 'e', 'n', '=', '1', '\n'};
+  REQUIRE(file_write(path, bom_bytes, sizeof(bom_bytes)));
+  files::SavedState bom_state;
+  REQUIRE(files::settings_load(path, &bom_state));
+  EXPECT_EQ(bom_state.settings.sidebar, 310.0f);
+  EXPECT(bom_state.settings.sidebar_custom);
+  EXPECT(bom_state.settings.show_hidden);
 }
 
 // Compact UI scale (#2): list rows (24 px), toolbar buttons (28 px), sidebar width (188 px) and
@@ -8458,6 +8468,17 @@ TEST(files_drives_unified_hover_active_and_click) {
     REQUIRE(meter_a && meter_b && free_b);
     EXPECT(is_descendant(btn_b, meter_b));
     EXPECT(is_descendant(btn_b, free_b));
+    // Unified drive button exposes free-space/used telemetry via aria-description and meter bounds.
+    const ui::Attr* desc_b = find_attr(btn_b, "aria-description");
+    REQUIRE(desc_b != nullptr);
+    EXPECT_EQ(desc_b->value, "400 GB free, 60% used");
+    const ui::Attr* vmin_b = find_attr(meter_b, "aria-valuemin");
+    const ui::Attr* vmax_b = find_attr(meter_b, "aria-valuemax");
+    const ui::Attr* vnow_b = find_attr(meter_b, "aria-valuenow");
+    REQUIRE(vmin_b && vmax_b && vnow_b);
+    EXPECT_EQ(vmin_b->value, "0");
+    EXPECT_EQ(vmax_b->value, "100");
+    EXPECT_EQ(vnow_b->value, "60");
     Rect bb = s.box(btn_b), mb = s.box(meter_b), fb = s.box(free_b);
     EXPECT(mb.y0 >= bb.y0 && mb.y1 <= bb.y1);
     EXPECT(fb.y0 >= bb.y0 && fb.y1 <= bb.y1);
@@ -8516,6 +8537,22 @@ TEST(files_drives_unified_hover_active_and_click) {
 
   check_theme(ThemeMode::Light);
   check_theme(ThemeMode::Dark);
+
+  // Clamped usage: free > total clamps used to 0% (never negative) and reports 0% in ARIA.
+  fs::Volume clamped[] = {
+      {.path = d.at("vol_a"), .label = "Over", .total = 500 * kGB, .free = 600 * kGB, .available = 600 * kGB},
+  };
+  files::set_volumes(&f.m, Slice<const fs::Volume>(clamped, 1));
+  s.act();
+  Element* drives = s.within(s.get_by_role(Role::Complementary, "Sidebar")).get_by_role(Role::Group, "Drives");
+  Element* btn_over = s.within(drives).get_by_role(Role::Button);
+  Element* meter_over = s.within(btn_over).get_by_role(Role::Meter, "Used space");
+  const ui::Attr* desc_over = find_attr(btn_over, "aria-description");
+  const ui::Attr* vnow_over = find_attr(meter_over, "aria-valuenow");
+  REQUIRE(desc_over && vnow_over);
+  EXPECT_EQ(desc_over->value, "600 GB free, 0% used");
+  EXPECT_EQ(vnow_over->value, "0");
+
   s.ui.unmount();
 }
 
@@ -8616,10 +8653,34 @@ TEST(files_status_bar_auto_dismiss) {
   s.key(platform::Key::Down);
   EXPECT_EQ(f.m.status.len(), 0u);
 
-  // 8. Escape dismisses the error.
+  // 8. Escape dismisses status first without wiping an active filter or selection; subsequent
+  // Escape presses clear the filter and then the selection.
+  files::set_filter(&f.m, "one");
+  s.act();
   trigger_sync_error();
+  EXPECT_EQ(f.m.filter.str(), "one");
+  EXPECT(f.view()->selection.count > 0);
   s.key(platform::Key::Escape);
   EXPECT_EQ(f.m.status.len(), 0u);
+  EXPECT_EQ(f.m.filter.str(), "one");
+  EXPECT(f.view()->selection.count > 0);
+  s.key(platform::Key::Escape);
+  EXPECT_EQ(f.m.filter.len(), 0u);
+  EXPECT(f.view()->selection.count > 0);
+  s.key(platform::Key::Escape);
+  EXPECT_EQ(f.view()->selection.count, 0u);
+
+  // Without a filter, Escape with multi-selection + status error clears only the error first.
+  files::select_all(&f.m);
+  REQUIRE_EQ(f.view()->selection.count, 2u);
+  files::statusf(&f.m, true, "%s", "Cannot open item");
+  s.act();
+  REQUIRE(f.m.status.len() > 0);
+  s.key(platform::Key::Escape);
+  EXPECT_EQ(f.m.status.len(), 0u);
+  EXPECT_EQ(f.view()->selection.count, 2u);
+  s.key(platform::Key::Escape);
+  EXPECT_EQ(f.view()->selection.count, 0u);
 
   // 9. Starting another command (Ctrl+K command palette) dismisses the error.
   trigger_sync_error();
@@ -10377,6 +10438,78 @@ TEST(files_ui_tree_autosync_nav_tabs_and_scroll) {
   s.act();
   EXPECT(!f.m.tree[0].expanded);
   EXPECT(item("p00") == nullptr);
+
+  s.ui.unmount();
+}
+
+TEST(files_ui_tree_autosync_hidden_and_folder_moved) {
+  Fixture f;
+  ArenaScope scope(scratch());
+  TempDir d("files-tree-sync-edge");
+  const char* names[] = {"v0/", "v0/.secret/", "v0/.secret/nested/", "v0/orig/", "v0/orig/leaf/"};
+  make_files(d, names, IW_COUNT(names));
+#if IW_OS_WINDOWS
+  set_attrs(d.at("v0/.secret"), FILE_ATTRIBUTE_HIDDEN);
+#endif
+  fs::Volume vols[1] = {{.path = d.at("v0")}};
+  files::set_volumes(&f.m, {vols, 1});
+
+  // Start inside a hidden folder with show_hidden off.
+  files::tab_open(&f.m, d.at("v0/.secret/nested"));
+  REQUIRE(f.wait_listed());
+
+  g_ui_model = &f.m;
+  ui::testing::Screen s(ui::testing::ScreenOptions{.viewport = {1100, 480}});
+  s.on_error = [](const char* msg) { test::fail(__FILE__, __LINE__, "%s", msg); };
+  g_ui_rt = &s.rt;
+  s.mount(FilesPage);
+  s.act();
+
+  using ui::testing::Role;
+  auto item = [&](Str text) -> Element* {
+    for (Element* e : s.query_all_by_role(Role::TreeItem))
+      if (ui::testing::text_content(e).str() == text) return e;
+    return nullptr;
+  };
+
+  s.click(s.get_by_role(Role::Button, "Folders"));
+  REQUIRE(wait_for([&] {
+    s.act();
+    return f.m.tree[0].loaded && !f.m.tree[0].loading && f.m.tree_sync_path.len() == 0;
+  }));
+  EXPECT(item(".secret") == nullptr);
+  EXPECT(item("nested") == nullptr);
+
+  // Enabling show_hidden re-syncs the open tree to expand and highlight the hidden active folder.
+  files::set_show_hidden(&f.m, true);
+  REQUIRE(wait_for([&] {
+    s.act();
+    Element* nested = item("nested");
+    return f.m.tree_sync_path.len() == 0 && nested && find_attr(nested, "data-active") != nullptr;
+  }));
+  EXPECT(item(".secret") != nullptr);
+
+  // Navigate to v0/orig/leaf, then simulate renaming/moving the ancestor folder via folder_moved.
+  files::navigate(&f.m, d.at("v0/orig/leaf"));
+  REQUIRE(f.wait_listed());
+  REQUIRE(wait_for([&] {
+    s.act();
+    Element* leaf = item("leaf");
+    return f.m.tree_sync_path.len() == 0 && leaf && find_attr(leaf, "data-active") != nullptr;
+  }));
+
+  REQUIRE(make_dir(d.at("v0/renamed")));
+  REQUIRE(make_dir(d.at("v0/renamed/leaf")));
+  files::folder_moved(&f.m, f.view(), d.at("v0/renamed/leaf"));
+  REQUIRE(f.wait_listed());
+  REQUIRE(wait_for([&] {
+    s.act();
+    Element* renamed = item("renamed");
+    if (!renamed || !renamed->next) return false;
+    Element* moved_leaf = renamed->next;
+    return f.m.tree_sync_path.len() == 0 && ui::testing::text_content(moved_leaf).str() == "leaf" &&
+           find_attr(moved_leaf, "data-active") != nullptr;
+  }));
 
   s.ui.unmount();
 }
