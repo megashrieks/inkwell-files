@@ -92,7 +92,7 @@ if ! grep -q 'unknown option: --bench' "$WORK/bench.err"; then
   cat "$WORK/bench.err" >&2
   exit 1
 fi
-if tail -n +2 "$WORK/bench.err" | grep -qiE 'bench|screenshot'; then
+if tail -n +2 "$WORK/bench.err" | grep -qiE 'bench|screenshot|theme|mode'; then
   echo "error: --bench usage leaked dev/debug flags:" >&2
   cat "$WORK/bench.err" >&2
   exit 1

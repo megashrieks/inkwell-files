@@ -97,7 +97,7 @@ inline Node* Drives(Ui& ui) {
         Str label = vol.label.len() ? ui.fmt("%.*s (%.*s)", (int)vol.label.len(), vol.label.c_str(),
                                               (int)min<usize>(path.len(), 2), path.ptr)
                                      : path;
-        f64 used = vol.total ? 1.0 - (f64)vol.free / (f64)vol.total : 0.0;
+        f64 used = vol.total ? clamp(1.0 - (f64)vol.free / (f64)vol.total, 0.0, 1.0) : 0.0;
         Str free = format_size(scratch(), vol.free);
         Model* mm = m;
         Node* header = ui.div("flex w-full min-w-0 items-center gap-2", ui.icon("", volume_icon(vol)),
@@ -112,6 +112,8 @@ inline Node* Drives(Ui& ui) {
                                         fill)
                                      ->role("meter")
                                      ->aria("label", "Used space")
+                                     ->aria("valuemin", "0")
+                                     ->aria("valuemax", "100")
                                      ->aria("valuenow", ui.fmt("%d", (int)(used * 100.0))),
                                  ui.text("shrink-0 text-[11px] leading-3.5 font-normal text-muted-foreground tabular-nums "
                                          "group-hover/drive:text-primary-text/80 group-data-[active]/drive:text-primary-text/80",
@@ -129,6 +131,8 @@ inline Node* Drives(Ui& ui) {
                          ->on_pointer_up([mm, path](Event& e) {
                            if (e.button == platform::MouseButton::Middle) tab_open(mm, String(path).str(), false);
                          });
+        if (vol.total)
+          item->aria("description", ui.fmt("%.*s free, %d%% used", (int)free.len(), free.ptr, (int)(used * 100.0)));
         if (same_path(path, here)) item->data("active", Str());
         return item;
       }));

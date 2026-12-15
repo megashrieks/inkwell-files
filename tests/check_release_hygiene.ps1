@@ -112,7 +112,7 @@ try {
     }
     $errLines = @($r.Stderr -split "`r?`n")
     $usageTail = ($errLines | Select-Object -Skip 1) -join "`n"
-    if ($usageTail -match '(?i)bench|screenshot') {
+    if ($usageTail -match '(?i)bench|screenshot|theme|mode') {
         throw "--bench usage leaked dev/debug flags: $usageTail"
     }
 
