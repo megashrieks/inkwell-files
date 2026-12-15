@@ -174,6 +174,35 @@ struct TreeRowProps {
   bool operator==(const TreeRowProps&) const = default;
 };
 
+constexpr u32 kTreeBasePadPx = 8;
+constexpr u32 kTreeChevronPx = 16;  // size-4
+constexpr u32 kTreeIndentPx = 12;
+constexpr u32 kTreeChevronCenterX = kTreeBasePadPx + kTreeChevronPx / 2;  // 16 px from row left edge
+constexpr u32 kTreeMaxGuides = 32;
+
+constexpr Str kTreeRow =
+    "relative flex h-6 w-full min-w-0 shrink-0 cursor-default items-center gap-1.5 rounded-none pr-2 pl-(--tree-pad) "
+    "text-left text-xs text-sidebar-foreground outline-none transition-colors hover:bg-primary-text/10 "
+    "hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring data-[active]:bg-primary-text/10 "
+    "data-[active]:font-medium data-[active]:text-primary-text [&_svg]:size-3.5 [&_svg]:shrink-0 "
+    "[&_svg]:text-muted-foreground hover:[&_svg]:text-primary-text data-[active]:[&_svg]:text-primary-text";
+
+// Vertical guide lines aligned directly beneath each ancestor level's chevron center.
+inline Slice<Node*> tree_guides(Ui& ui, u32 depth) {
+  u32 count = min(depth, kTreeMaxGuides);
+  if (!count) return {};
+  Node** out = ui.alloc<Node*>(count);
+  for (u32 lvl = 0; lvl < count; lvl++) {
+    f32 left = (f32)(kTreeChevronCenterX + lvl * kTreeIndentPx) - 0.5f;
+    out[lvl] = ui.el(Tag::Span, "pointer-events-none absolute inset-y-0 left-(--tree-guide) w-px bg-sidebar-border")
+                   ->var("--tree-guide", ui.fmt("%.1fpx", left))
+                   ->data("slot", "tree-guide")
+                   ->data("level", ui.fmt("%u", lvl))
+                   ->aria("hidden", "true");
+  }
+  return {out, count};
+}
+
 inline Node* TreeRow(Ui& ui, const TreeRowProps& p) {
   Model* m = p.m;
   if (p.node >= m->tree.len) return nullptr;
@@ -197,82 +226,119 @@ inline Node* TreeRow(Ui& ui, const TreeRowProps& p) {
   if (p.expanded) chevron->data("expanded", Str());
   if (p.leaf) chevron->data("leaf", Str());
   Str path = ui.str(t.path.str());  // the click comes later: the row's copy, kept until it renders again
-  Node* row = ui.el(Tag::Button, kSideItem, chevron, ui.icon("", p.expanded ? icons::FolderOpen : icons::Folder),
-                    ui.text("truncate", t.name.str()))
+  Node* row = ui.el(Tag::Button, kTreeRow, chevron, ui.icon("", p.expanded ? icons::FolderOpen : icons::Folder),
+                    ui.text("truncate", t.name.str()), tree_guides(ui, p.depth))
+                  ->var("--tree-pad", ui.fmt("%upx", kTreeBasePadPx + p.depth * kTreeIndentPx))
                   ->tab_index(-1)
                   ->role("treeitem")
+                  ->data("depth", ui.fmt("%u", p.depth))
                   ->on_click([m, path] {
                     String target(path);
                     navigate(m, target.str());
                     focus_list(m);
                   })
+                  ->on_pointer_up([m, path](Event& e) {
+                    if (e.button == platform::MouseButton::Middle) tab_open(m, String(path).str(), false);
+                  })
                   ->on_double_click([m, id, serial] { tree_toggle(m, (u32)id, (u32)serial); });
   if (!p.leaf) row->aria("expanded", p.expanded ? Str("true") : Str("false"));
   if (p.active) row->data("active", Str());
-  // Nested folders hang from a guide line.
-  return p.depth ? ui.div("ml-(--depth) border-l border-sidebar-border pl-1.5", row)
-                       ->var("--depth", ui.fmt("%upx", 8 + (p.depth - 1) * 14))
-                 : ui.div("", row);
+  return row;
 }
 
 inline Node* FolderTree(Ui& ui) {
   Model* m = use_model(ui, ChangedTree | ChangedNav | ChangedTabs);
-  StateHandle<bool> open = ui.use_state(false);
-  if (!m->tree.len) return nullptr;
-  Node* heading = ui.el(Tag::Button,
-                        "flex h-6 w-full items-center gap-1 rounded-none px-2 text-left text-[11px] font-semibold text-muted-foreground "
-                        "outline-none transition-colors hover:text-foreground focus-visible:ring-1 "
-                        "focus-visible:ring-ring [&_svg]:size-3.5 [&_svg]:transition-transform "
-                        "data-[expanded]:[&_svg]:rotate-90",
-                        ui.text("flex-1", "Folders"), ui.icon("", icons::ChevronRight))
-                      ->aria("expanded", open.get() ? Str("true") : Str("false"))
+  Ref<Element*> tree_ref = ui.use_ref<Element*>(nullptr);
+  Ref<u32> revealed_seq = ui.use_ref(0u);
+  u32 reveal_seq = m->tree_open ? m->tree_reveal_seq : 0u;
+  u32 active_serial = 0;
+
+  Node* result = nullptr;
+  if (m->tree.len) {
+    Node* heading = ui.el(Tag::Button,
+                          "flex h-6 w-full items-center gap-1 rounded-none px-2 text-left text-[11px] font-semibold text-muted-foreground "
+                          "outline-none transition-colors hover:text-foreground focus-visible:ring-1 "
+                          "focus-visible:ring-ring [&_svg]:size-3.5 [&_svg]:transition-transform "
+                          "data-[expanded]:[&_svg]:rotate-90",
+                          ui.text("flex-1", "Folders"), ui.icon("", icons::ChevronRight))
+                        ->aria("expanded", m->tree_open ? Str("true") : Str("false"))
+                        ->tab_index(-1)
+                        ->on_click([m] { tree_set_open(m, !m->tree_open); });
+    if (m->tree_open) heading->data("expanded", Str());
+    if (!m->tree_open) {
+      result = ui.div("flex flex-col gap-0.5", heading)->role("group")->aria("label", "Folders");
+    } else {
+      FolderView* v = active_view(m);
+      Str here = v ? v->path.str() : Str();
+      // Every root shows; the folders below them share 2,000 rows. A root with 2,500 subfolders
+      // shows 2,000, then "500 more folders" (it opens the root, whose list shows them all), then
+      // the next root.
+      constexpr u32 kTreeBudget = 2000;
+      u32 budget = kTreeBudget;
+      Array<TreeLine> lines;  // a render's worth: freed at the end of it
+      for (u32 i = 0; i < m->tree.len; i++)
+        if (m->tree[i].parent < 0) tree_visible(m, i, &lines, &budget);
+      Node** rows = ui.alloc<Node*>(max<u32>(lines.len, 1));
+      for (u32 i = 0; i < lines.len; i++) {
+        const TreeLine& l = lines[i];
+        const TreeNode& t = m->tree[l.node];
+        if (!l.more) {
+          bool active = same_path(t.path.str(), here);
+          if (active) active_serial = t.serial;
+          rows[i] = ui.c(TreeRow, TreeRowProps{.m = m,
+                                               .node = l.node,
+                                               .serial = t.serial,
+                                               .depth = t.depth,
+                                               .expanded = t.expanded,
+                                               .leaf = t.loaded && !t.children.len,
+                                               .active = active})
+                        ->key((u64)t.serial);
+          continue;
+        }
+        Model* mm = m;
+        Str path = ui.str(t.path.str());
+        u32 more_depth = t.depth + 1;
+        rows[i] = ui.el(Tag::Button, kTreeRow,
+                        ui.el(Tag::Span, "inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground",
+                              ui.icon("", icons::Ellipsis)),
+                        ui.text("truncate", ui.fmt("%u more folder%s", l.more, l.more == 1 ? "" : "s")),
+                        tree_guides(ui, more_depth))
+                      ->var("--tree-pad", ui.fmt("%upx", kTreeBasePadPx + more_depth * kTreeIndentPx))
                       ->tab_index(-1)
-                      ->on_click([open] { open.set(!open.get()); });
-  if (open.get()) heading->data("expanded", Str());
-  if (!open.get()) return ui.div("flex flex-col gap-0.5", heading)->role("group")->aria("label", "Folders");
-  FolderView* v = active_view(m);
-  Str here = v ? v->path.str() : Str();
-  // Every root shows; the folders below them share 2,000 rows. A root with 2,500 subfolders shows
-  // 2,000, then "500 more folders" (it opens the root, whose list shows them all), then the next root.
-  constexpr u32 kTreeBudget = 2000;
-  u32 budget = kTreeBudget;
-  Array<TreeLine> lines;  // a render's worth: freed at the end of it
-  for (u32 i = 0; i < m->tree.len; i++)
-    if (m->tree[i].parent < 0) tree_visible(m, i, &lines, &budget);
-  Node** rows = ui.alloc<Node*>(max<u32>(lines.len, 1));
-  for (u32 i = 0; i < lines.len; i++) {
-    const TreeLine& l = lines[i];
-    const TreeNode& t = m->tree[l.node];
-    if (!l.more) {
-      rows[i] = ui.c(TreeRow, TreeRowProps{.m = m,
-                                           .node = l.node,
-                                           .serial = t.serial,
-                                           .depth = t.depth,
-                                           .expanded = t.expanded,
-                                           .leaf = t.loaded && !t.children.len,
-                                           .active = same_path(t.path.str(), here)})
-                    ->key((u64)t.serial);
-      continue;
+                      ->role("treeitem")
+                      ->data("depth", ui.fmt("%u", more_depth))
+                      ->on_click([mm, path] {
+                        String target(path);
+                        navigate(mm, target.str());
+                        focus_list(mm);
+                      })
+                      ->key(((u64)1 << 32) | t.serial);
+      }
+      result = ui.div("flex flex-col gap-0.5", heading,
+                      ui.div("flex flex-col", Slice<Node*>(rows, lines.len))
+                          ->role("tree")
+                          ->aria("label", "Folders")
+                          ->ref(tree_ref))
+                   ->role("group")
+                   ->aria("label", "Folders");
     }
-    Model* mm = m;
-    Str path = ui.str(t.path.str());
-    Node* row = ui.el(Tag::Button, kSideItem, ui.icon("", icons::Ellipsis),
-                      ui.text("truncate", ui.fmt("%u more folder%s", l.more, l.more == 1 ? "" : "s")))
-                    ->tab_index(-1)
-                    ->role("treeitem")
-                    ->on_click([mm, path] {
-                      String target(path);
-                      navigate(mm, target.str());
-                      focus_list(mm);
-                    });
-    rows[i] = ui.div("ml-(--depth) border-l border-sidebar-border pl-1.5", row)
-                  ->var("--depth", ui.fmt("%upx", 8 + t.depth * 14))  // under the folder's subfolders
-                  ->key(((u64)1 << 32) | t.serial);
   }
-  return ui.div("flex flex-col gap-0.5", heading,
-                ui.div("flex flex-col", Slice<Node*>(rows, lines.len))->role("tree")->aria("label", "Folders"))
-      ->role("group")
-      ->aria("label", "Folders");
+
+  ui.use_layout_effect(
+      [tree_ref, revealed_seq, reveal_seq, active_serial] {
+        if (!active_serial || !reveal_seq || revealed_seq.get() == reveal_seq) return;
+        Element* container = tree_ref.get();
+        if (!container) return;
+        for (Element* el = container->first; el; el = el->next) {
+          if (find_attr(el, "data-active")) {
+            scroll_into_view(el);
+            revealed_seq.get() = reveal_seq;
+            break;
+          }
+        }
+      },
+      reveal_seq, active_serial);
+  return result;
 }
 
 inline Node* Bookmarks(Ui& ui) {

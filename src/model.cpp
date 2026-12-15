@@ -917,6 +917,8 @@ static void navigate_failed(Model* m, Tab* t, FolderView* p);
 
 // The folders the tree listed are listed again (the hidden-files setting changed).
 static void tree_reload(Model* m);
+// Expands the open folder tree along the active tab's folder path and bumps tree_reveal_seq.
+static void tree_sync_active(Model* m);
 
 // Adds a listing batch to the sorted items: the batch is sorted alone and merged in from the back,
 // so the items sorted so far are not sorted again (a 100k-entry folder arrives in a few batches).
@@ -1484,6 +1486,7 @@ static void swap_in(Model* m, Tab* t) {
     if (t == active_tab(m)) m->filter.clear();
   }
   view_close(m, old);
+  if (t == active_tab(m) && !p->refresh) tree_sync_active(m);
   notify(m, ChangedTabs | ChangedNav | ChangedRows | ChangedSelection | ChangedScroll | ChangedEdit);
   mark_cut_view(m, p);
 }
@@ -1749,7 +1752,10 @@ void tab_close(Model* m, u32 index) {
   }
   tab_destroy(m, t);
   m->address.active = false;
-  if (closing_active) reset_active_filter(m);
+  if (closing_active) {
+    reset_active_filter(m);
+    tree_sync_active(m);
+  }
   notify(m, ChangedTabs | ChangedNav | ChangedRows | ChangedSelection | ChangedScroll | ChangedEdit);
 }
 
@@ -1760,6 +1766,7 @@ void tab_activate(Model* m, u32 index) {
   m->address.active = false;
   if (m->rename.active) m->rename = Edit{};
   reset_active_filter(m);
+  tree_sync_active(m);
   notify(m, ChangedTabs | ChangedNav | ChangedRows | ChangedSelection | ChangedScroll | ChangedEdit);
 }
 
@@ -3645,6 +3652,7 @@ void set_volumes(Model* m, Slice<const fs::Volume> vols) {
     // The volumes that went: their listings stop.
     for (TreeNode& n : old)
       if (n.listing) fs::list_close(n.listing);
+    if (m->tree_open) tree_sync_active(m);
     notify(m, ChangedTree);
   }
   notify(m, ChangedVolumes);
@@ -3698,6 +3706,32 @@ static void tree_drop(Model* m, u32 node) {
   for (u32 c : kids) tree_drop(m, c);
 }
 
+// True when ancestor equals path or is a parent directory of path.
+static bool path_is_ancestor_or_same(Str ancestor, Str path) {
+  if (!ancestor.len() || !path.len()) return false;
+  while (ancestor.len() > 1 && is_separator(ancestor[ancestor.len() - 1]))
+    ancestor = Str(ancestor.ptr, ancestor.len() - 1);
+  while (path.len() > 1 && is_separator(path[path.len() - 1]))
+    path = Str(path.ptr, path.len() - 1);
+  if (ancestor.len() > path.len()) return false;
+  for (usize i = 0; i < ancestor.len(); i++) {
+    char x = ancestor[i], y = path[i];
+    if (x == y) continue;
+#if IW_OS_WINDOWS
+    if (x >= 'A' && x <= 'Z') x += 'a' - 'A';
+    if (y >= 'A' && y <= 'Z') y += 'a' - 'A';
+    if (x == '/') x = '\\';
+    if (y == '/') y = '\\';
+#endif
+    if (x != y) return false;
+  }
+  if (ancestor.len() == path.len()) return true;
+  if (ancestor.len() == 1 && is_separator(ancestor[0])) return true;
+  return is_separator(path[ancestor.len()]);
+}
+
+static void tree_sync_step(Model* m, u32 just_listed_serial = 0);
+
 // A node's subfolders, listed (again): the children it had keep their nodes by name (and what is
 // open below them), new names get nodes, and the folders gone leave the tree.
 static void tree_listed(Model* m, u32 node, fs::Listing* l, bool done) {
@@ -3748,8 +3782,10 @@ static void tree_listed(Model* m, u32 node, fs::Listing* l, bool done) {
   t.loaded = true;
   t.loading = false;
   t.listing = nullptr;
+  u32 serial = t.serial;
   fs::list_close(l);
   notify(m, ChangedTree);
+  if (!m->shut && m->tree_open && m->tree_sync_path.len()) tree_sync_step(m, serial);
 }
 
 // Lists the node's subfolders (again) unless a listing of them runs; tree_listed merges them in.
@@ -3763,15 +3799,103 @@ static void tree_list(Model* m, u32 node) {
                         .on_done = [m, node = (u64)node](fs::Listing* l, const fs::ListResult&) { tree_listed(m, (u32)node, l, true); }});
 }
 
+static void tree_sync_step(Model* m, u32 just_listed_serial) {
+  if (m->shut || !m->tree_open || !m->tree_sync_path.len()) return;
+  Str target = m->tree_sync_path.str();
+  u32 cur = ~0u;
+  usize best_len = 0;
+  for (u32 i = 0; i < m->tree.len; i++) {
+    const TreeNode& n = m->tree[i];
+    if (n.parent >= 0) continue;
+    if (!path_is_ancestor_or_same(n.path.str(), target)) continue;
+    Str trimmed = trim_path_root(n.path.str());
+    if (cur == ~0u || trimmed.len() > best_len) {
+      cur = i;
+      best_len = trimmed.len();
+    }
+  }
+  if (cur == ~0u) {
+    m->tree_sync_path.clear();
+    m->tree_sync_relisted = 0;
+    return;
+  }
+  bool changed = false;
+  while (cur != ~0u) {
+    TreeNode& n = m->tree[cur];
+    if (same_path(n.path.str(), target)) {
+      m->tree_sync_path.clear();
+      m->tree_sync_relisted = 0;
+      break;
+    }
+    if (!n.expanded) {
+      n.expanded = true;
+      changed = true;
+    }
+    if (!n.loaded) {
+      if (!n.loading) tree_list(m, cur);
+      break;
+    }
+    u32 next = ~0u;
+    for (u32 c : n.children) {
+      if (path_is_ancestor_or_same(m->tree[c].path.str(), target)) {
+        next = c;
+        break;
+      }
+    }
+    if (next == ~0u) {
+      // Stale cached children: refresh this ancestor once if it was not just listed.
+      if (!n.loading && n.serial != just_listed_serial && m->tree_sync_relisted != n.serial) {
+        m->tree_sync_relisted = n.serial;
+        tree_list(m, cur);
+      } else if (!n.loading) {
+        m->tree_sync_path.clear();
+        m->tree_sync_relisted = 0;
+      }
+      break;
+    }
+    cur = next;
+  }
+  if (changed) notify(m, ChangedTree);
+}
+
+static void tree_sync_active(Model* m) {
+  if (m->shut || !m->tree_open) return;
+  Tab* t = active_tab(m);
+  Str target = t ? tab_path(t) : Str();
+  if (!target.len()) {
+    m->tree_sync_path.clear();
+    m->tree_sync_relisted = 0;
+    return;
+  }
+  set_string(m->tree_sync_path, target);
+  m->tree_sync_relisted = 0;
+  m->tree_reveal_seq++;
+  tree_sync_step(m);
+}
+
 static void tree_reload(Model* m) {
   for (u32 i = 0; i < m->tree.len; i++)
     if (m->tree[i].loaded) tree_list(m, i);
+}
+
+void tree_set_open(Model* m, bool open) {
+  if (m->tree_open == open) return;
+  m->tree_open = open;
+  if (open) {
+    tree_sync_active(m);
+  } else {
+    m->tree_sync_path.clear();
+    m->tree_sync_relisted = 0;
+  }
+  notify(m, ChangedTree);
 }
 
 void tree_toggle(Model* m, u32 node, u32 serial) {
   // A free node (serial 0) or another folder's: the caller's row is older than the listing that
   // dropped its folder. Opening a free node would list an empty path and leak what hangs off it.
   if (node >= m->tree.len || m->tree[node].serial != serial) return;
+  m->tree_sync_path.clear();
+  m->tree_sync_relisted = 0;
   TreeNode& t = m->tree[node];
   t.expanded = !t.expanded;
   // Its subfolders may have changed since it was listed: every expand lists them again.

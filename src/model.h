@@ -495,6 +495,10 @@ struct Model {
   Array<TreeNode> tree;
   Array<u32> tree_free;  // the nodes of folders gone from the tree, for new ones
   u32 tree_serial = 0;   // the last TreeNode::serial given
+  bool tree_open = false;
+  String tree_sync_path;      // target folder whose ancestor chain is expanding in the tree
+  u32 tree_sync_relisted = 0; // serial of a cached ancestor refreshed once during sync
+  u32 tree_reveal_seq = 0;    // bumps on open/navigation/tab switch so the active row scrolls into view
 
   Array<String> cut_paths;  // file icons stay faded until pasted or the clipboard changes
   u64 cut_seq = 0;          // the clipboard's change count once they were cut
@@ -791,6 +795,8 @@ void set_volumes(Model* m, Slice<const fs::Volume> vols);
 // that is free now, or another folder's (b's row, b deleted and c made, c in b's node), and then
 // nothing toggles.
 void tree_toggle(Model* m, u32 node, u32 serial);
+// Opens or closes the sidebar Folders tree section; opening syncs the active folder into view.
+void tree_set_open(Model* m, bool open);
 
 // Bookmarks: user-pinned folders shown in the sidebar and persisted in settings.txt.
 i32 bookmark_index(const Model* m, Str path);
