@@ -10200,6 +10200,187 @@ TEST(files_ui_conflict_escape_cancels) {
   s.ui.unmount();
 }
 
+TEST(files_ui_tree_geometry_full_width_and_guides) {
+  Fixture f;
+  ArenaScope scope(scratch());
+  TempDir d("files-tree-geom");
+  const char* names[] = {"root/", "root/d1/", "root/d1/d2/", "root/d1/d2/d3/", "root/d1/d2/d3/d4/"};
+  make_files(d, names, IW_COUNT(names));
+  fs::Volume vols[1] = {{.path = d.at("root")}};
+  files::set_volumes(&f.m, {vols, 1});
+  files::tab_open(&f.m, d.at("root/d1/d2/d3/d4"));
+  REQUIRE(f.wait_listed());
+
+  g_ui_model = &f.m;
+  ui::testing::Screen s(ui::testing::ScreenOptions{.viewport = {1100, 700}});
+  s.on_error = [](const char* msg) { test::fail(__FILE__, __LINE__, "%s", msg); };
+  g_ui_rt = &s.rt;
+  s.mount(FilesPage);
+  s.act();
+
+  using ui::testing::Role;
+  s.click(s.get_by_role(Role::Button, "Folders"));
+  auto item = [&](Str text) -> Element* {
+    for (Element* e : s.query_all_by_role(Role::TreeItem))
+      if (ui::testing::text_content(e).str() == text) return e;
+    return nullptr;
+  };
+  REQUIRE(wait_for([&] {
+    s.act();
+    return f.m.tree_sync_path.len() == 0 && item("d4") != nullptr;
+  }));
+
+  Element* tree = s.get_by_role(Role::Tree, "Folders");
+  REQUIRE(tree);
+  Rect tree_box = s.box(tree);
+
+  Str labels[5] = {d.at("root"), "d1", "d2", "d3", "d4"};
+  Element* rows[5] = {};
+  Rect row_boxes[5] = {};
+  f32 chev_center_x[5] = {};
+  for (u32 depth = 0; depth < 5; depth++) {
+    rows[depth] = item(labels[depth]);
+    REQUIRE(rows[depth] && rows[depth]->first);
+    row_boxes[depth] = s.box(rows[depth]);
+    // Full-width row highlight extends to sidebar content left and right edges at every depth.
+    EXPECT(fabsf(row_boxes[depth].x0 - tree_box.x0) <= 0.1f);
+    EXPECT(fabsf(row_boxes[depth].x1 - tree_box.x1) <= 0.1f);
+    Rect chev = s.box(rows[depth]->first);
+    chev_center_x[depth] = (chev.x0 + chev.x1) * 0.5f;
+    f32 expected_center = tree_box.x0 + (f32)(files::kTreeChevronCenterX + depth * files::kTreeIndentPx);
+    EXPECT(fabsf(chev_center_x[depth] - expected_center) <= 0.1f);
+
+    // Every ancestor vertical guide aligns directly beneath that ancestor's chevron center.
+    u32 guides_found = 0;
+    for (Element* c = rows[depth]->first; c; c = c->next) {
+      const ui::Attr* slot = find_attr(c, "data-slot");
+      if (!slot || slot->value != "tree-guide") continue;
+      const ui::Attr* lvl_attr = find_attr(c, "data-level");
+      REQUIRE(lvl_attr);
+      u32 lvl = (u32)atoi(String(lvl_attr->value).c_str());
+      REQUIRE(lvl < depth);
+      Rect gbox = s.box(c);
+      f32 gcenter = (gbox.x0 + gbox.x1) * 0.5f;
+      EXPECT(fabsf(gcenter - chev_center_x[lvl]) <= 0.1f);
+      EXPECT(fabsf(gbox.y0 - row_boxes[depth].y0) <= 0.1f);
+      EXPECT(fabsf(gbox.y1 - row_boxes[depth].y1) <= 0.1f);
+      guides_found++;
+    }
+    EXPECT_EQ(guides_found, depth);
+  }
+
+  // Hovering and clicking inside the left indented gutter hits the full-width nested row button.
+  V2 gutter_pt{row_boxes[3].x0 + 3.0f, (row_boxes[3].y0 + row_boxes[3].y1) * 0.5f};
+  s.pointer_move(gutter_pt);
+  s.act();
+  EXPECT((rows[3]->state & ui::StateHover) != 0);
+  s.pointer_down(gutter_pt);
+  s.pointer_up(gutter_pt);
+  REQUIRE(f.wait_listed());
+  s.act();
+  EXPECT(files::same_path(f.view()->path.str(), d.at("root/d1/d2/d3")));
+  Element* d3_row = item("d3");
+  REQUIRE(d3_row && find_attr(d3_row, "data-active"));
+  EXPECT(fabsf(s.box(d3_row).x0 - tree_box.x0) <= 0.1f);
+
+  s.ui.unmount();
+}
+
+TEST(files_ui_tree_autosync_nav_tabs_and_scroll) {
+  Fixture f;
+  ArenaScope scope(scratch());
+  TempDir d("files-tree-sync");
+  const char* names[] = {"v0/", "v0/z_deep/", "v0/z_deep/mid/", "v0/z_deep/mid/leaf/", "v1/", "v1/alpha/",
+                         "v1/alpha/beta/"};
+  make_files(d, names, IW_COUNT(names));
+  char buf[32];
+  for (u32 i = 0; i < 30; i++) {
+    snprintf(buf, sizeof buf, "v0/p%02u", i);
+    REQUIRE(make_dir(d.at(cstr(buf))));
+  }
+  fs::Volume vols[2] = {{.path = d.at("v0")}, {.path = d.at("v1")}};
+  files::set_volumes(&f.m, {vols, 2});
+
+  files::tab_open(&f.m, d.at("v0/z_deep/mid/leaf"));
+  REQUIRE(f.wait_listed());
+  files::tab_open(&f.m, d.at("v1/alpha/beta"), false);
+  REQUIRE(wait_for([&] { return files::tab_state(&f.m, f.m.tabs[1]->id) == files::TabState::Listed; }));
+
+  // While the folder tree is closed, lazy listing stays idle.
+  EXPECT(!f.m.tree_open);
+  EXPECT(!f.m.tree[0].expanded && !f.m.tree[0].loaded);
+  EXPECT(!f.m.tree[1].expanded && !f.m.tree[1].loaded);
+
+  g_ui_model = &f.m;
+  ui::testing::Screen s(ui::testing::ScreenOptions{.viewport = {1100, 360}});
+  s.on_error = [](const char* msg) { test::fail(__FILE__, __LINE__, "%s", msg); };
+  g_ui_rt = &s.rt;
+  s.mount(FilesPage);
+  s.act();
+
+  using ui::testing::Role;
+  auto item = [&](Str text) -> Element* {
+    for (Element* e : s.query_all_by_role(Role::TreeItem))
+      if (ui::testing::text_content(e).str() == text) return e;
+    return nullptr;
+  };
+  Element* aside = s.get_by_role(Role::Complementary, "Sidebar");
+  REQUIRE(aside);
+  auto in_sidebar_view = [&](Element* el) {
+    Rect port = ui::element_box(aside).padding;
+    Rect b = s.box(el);
+    return b.y0 >= port.y0 - 0.5f && b.y1 <= port.y1 + 0.5f;
+  };
+
+  // Opening Folders expands v0 -> z_deep -> mid, highlights leaf, and scrolls it into view.
+  s.click(s.get_by_role(Role::Button, "Folders"));
+  REQUIRE(wait_for([&] {
+    s.act();
+    Element* leaf = item("leaf");
+    return f.m.tree_sync_path.len() == 0 && leaf && find_attr(leaf, "data-active") != nullptr;
+  }));
+  EXPECT(!f.m.tree[1].loaded);  // v1 stays lazy until navigated to
+  EXPECT(in_sidebar_view(item("leaf")));
+  EXPECT(aside->scroll().y > 0.0f);
+
+  // Navigating to an earlier folder updates the active node and scrolls back up into view.
+  files::navigate(&f.m, d.at("v0/p00"));
+  REQUIRE(f.wait_listed());
+  s.act();
+  Element* p00 = item("p00");
+  REQUIRE(p00 && find_attr(p00, "data-active"));
+  EXPECT(!find_attr(item("leaf"), "data-active"));
+  EXPECT(in_sidebar_view(p00));
+
+  // Switching tabs expands the other volume's ancestor chain, highlights beta, and scrolls to it.
+  files::tab_activate(&f.m, 1);
+  REQUIRE(wait_for([&] {
+    s.act();
+    Element* beta = item("beta");
+    return f.m.tree_sync_path.len() == 0 && beta && find_attr(beta, "data-active") != nullptr;
+  }));
+  EXPECT(in_sidebar_view(item("beta")));
+
+  // Switching back to tab 0 restores highlight and scrolls p00 into view.
+  files::tab_activate(&f.m, 0);
+  s.act();
+  p00 = item("p00");
+  REQUIRE(p00 && find_attr(p00, "data-active"));
+  EXPECT(in_sidebar_view(p00));
+
+  // Manual collapse is respected and not immediately undone.
+  Element* v0_row = item(d.at("v0"));
+  REQUIRE(v0_row && v0_row->first);
+  ui::scroll_into_view(v0_row);
+  s.act();
+  s.click(v0_row->first);
+  s.act();
+  EXPECT(!f.m.tree[0].expanded);
+  EXPECT(item("p00") == nullptr);
+
+  s.ui.unmount();
+}
+
 TEST(files_ui_screenshots) {
   const char* out = getenv("IW_FILES_SHOTS");
   const char* demo = getenv("IW_FILES_SHOTS_DIR");
