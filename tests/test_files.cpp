@@ -4378,7 +4378,12 @@ TEST(files_ui_bookmarks_sidebar_controls_and_missing_target) {
   REQUIRE(f.wait_listed());
   files::click_row(&f.m, f.row_of("projects"), 0);
   s.act();
-  s.key(platform::Key::K, platform::ModCtrl);
+#if IW_OS_MACOS
+  constexpr u8 mod = platform::ModSuper;
+#else
+  constexpr u8 mod = platform::ModCtrl;
+#endif
+  s.key(platform::Key::K, mod);
   s.act();
   Element* pal = s.get_by_test_id("command-palette");
   REQUIRE(pal);
@@ -4389,7 +4394,7 @@ TEST(files_ui_bookmarks_sidebar_controls_and_missing_target) {
   EXPECT(files::is_bookmarked(&f.m, d.at("projects")));
 
   // Reopen palette and jump to the newly bookmarked "projects" folder.
-  s.key(platform::Key::K, platform::ModCtrl);
+  s.key(platform::Key::K, mod);
   s.act();
   pal = s.get_by_test_id("command-palette");
   pal_in = s.within(pal).get_by_role(Role::Combobox);
