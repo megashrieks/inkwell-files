@@ -81,6 +81,8 @@ inline void window_key(Model* m, Document* doc, const PaletteProps& palette, Eve
     undo(m);
   } else if (!editing && !ctrl && !alt && e.key == Key::Backspace) {
     go_up(m);
+  } else if (!ctrl && !alt && !shift && e.key == Key::Escape && m->status.len()) {
+    clear_status(m);
   } else {
     return;
   }
@@ -97,6 +99,17 @@ inline Node* FilesApp(Ui& ui, const FilesAppProps& p) {
   ui.use_effect([m, doc, palette] {
     u32 keys =
         add_document_listener(doc, EventType::KeyDown, [m, doc, palette](Event& e) { window_key(m, doc, palette, e); });
+    // Dismiss status bar messages on any subsequent click outside the status bar. Capture phase
+    // runs before target click handlers so an error raised by the current click stays visible.
+    u32 dismiss = add_document_listener(
+        doc, EventType::PointerDown,
+        [m](Event& e) {
+          if (!m->status.len()) return;
+          for (Element* el = e.target; el; el = el->parent)
+            if (const Attr* a = find_attr(el, "data-testid"); a && a->value == "status-bar") return;
+          clear_status(m);
+        },
+        true);
     // The mouse's back and forward buttons (on release, like browsers).
     u32 buttons = add_document_listener(doc, EventType::PointerUp, [m, doc, open = palette.open](Event& e) {
       if (e.prevented || open.get() || doc->modal) return;
@@ -107,8 +120,9 @@ inline Node* FilesApp(Ui& ui, const FilesAppProps& p) {
     });
     // The list has the keyboard at the start.
     focus_list(m);
-    return [doc, keys, buttons] {
+    return [doc, keys, dismiss, buttons] {
       remove_document_listener(doc, keys);
+      remove_document_listener(doc, dismiss);
       remove_document_listener(doc, buttons);
     };
   });

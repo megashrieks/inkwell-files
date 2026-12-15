@@ -404,7 +404,16 @@ void notify(Model* m, u32 bits) {
 
 void set_status(Model* m, Str text, bool error) {
   set_string(m->status, text);
-  m->status_error = error;
+  m->status_error = text.len() && error;
+  m->clipboard_notice = false;
+  if (text.len()) m->status_seq++;
+  notify(m, ChangedStatus);
+}
+
+void clear_status(Model* m) {
+  if (!m->status.len() && !m->status_error && !m->clipboard_notice) return;
+  m->status.clear();
+  m->status_error = false;
   m->clipboard_notice = false;
   notify(m, ChangedStatus);
 }
@@ -416,8 +425,9 @@ static void statusf(Model* m, bool error, const char* fmt, ...) {
   va_start(args, fmt);
   m->status.vappendf(fmt, args);
   va_end(args);
-  m->status_error = error;
+  m->status_error = m->status.len() && error;
   m->clipboard_notice = false;
+  if (m->status.len()) m->status_seq++;
   notify(m, ChangedStatus);
 }
 
@@ -1797,6 +1807,7 @@ static void open_in_tab(Model* m, Tab* t, Str path, bool clears_filter) {
 void navigate_tab(Model* m, Tab* t, Str path) { open_in_tab(m, t, path, t->pending && t->pending->clears_filter); }
 
 void navigate(Model* m, Str path) {
+  clear_status(m);
   // A new folder starts unfiltered, once it shows: a navigation that fails keeps the filter.
   if (Tab* t = active_tab(m)) open_in_tab(m, t, path, true);
 }
@@ -1812,6 +1823,7 @@ static void go_history(Model* m, bool back) {
   Array<HistoryEntry>& from = back ? t->back : t->forward;
   Array<HistoryEntry>& to = back ? t->forward : t->back;
   if (!from.len) return;
+  clear_status(m);
   // The folder being left: the shown one (a pending navigation never showed), unless it is gone.
   if (t->view) {
     HistoryEntry h;
@@ -1874,6 +1886,7 @@ static void start_refresh(Model* m, Tab* t) {
 }
 
 void refresh(Model* m) {
+  clear_status(m);
   if (Tab* t = active_tab(m)) start_refresh(m, t);
 }
 
@@ -1913,6 +1926,8 @@ static void folder_moved(Model* m, FolderView* v, Str path) {
 }
 
 Tab* tab_open(Model* m, Str path, bool activate) {
+  bool switching = activate && m->tabs.len > 0;
+  if (switching) clear_status(m);
   Tab* t = tab_new(m);
   u32 at = m->tabs.len ? min(m->active + 1, m->tabs.len) : 0;
   m->tabs.insert(at, t);
@@ -1935,6 +1950,7 @@ static void reset_active_filter(Model* m) {
 void tab_close(Model* m, u32 index) {
   if (m->tabs.len <= 1 || index >= m->tabs.len) return;
   bool closing_active = m->active == index;
+  if (closing_active) clear_status(m);
   Tab* t = m->tabs[index];
   m->tabs.remove(index);
   if (m->active > index || m->active >= m->tabs.len) m->active = m->active ? m->active - 1 : 0;
@@ -1951,6 +1967,7 @@ void tab_close(Model* m, u32 index) {
 
 void tab_activate(Model* m, u32 index) {
   if (index >= m->tabs.len || index == m->active) return;
+  clear_status(m);
   m->active = index;
   m->address.active = false;
   if (m->rename.active) m->rename = Edit{};
@@ -2111,7 +2128,7 @@ void tab_close_right(Model* m, u32 index) {
   tab_close_range(m, index + 1, m->tabs.len);
 }
 
-void open_row(Model* m, u32 row, bool new_tab) {
+static void open_row_one(Model* m, u32 row, bool new_tab) {
   FolderView* v = active_view(m);
   if (!v || row >= v->count()) return;
   const fs::Entry* e = v->row(row);
@@ -2126,18 +2143,24 @@ void open_row(Model* m, u32 row, bool new_tab) {
   if (!m->host.open || !m->host.open(path)) statusf(m, true, "Cannot open %.*s", (int)e->name_len, e->name_ptr);
 }
 
+void open_row(Model* m, u32 row, bool new_tab) {
+  clear_status(m);
+  open_row_one(m, row, new_tab);
+}
+
 void open_selection(Model* m) {
   FolderView* v = active_view(m);
   if (!v || v->cursor == kNoRow) return;
+  clear_status(m);
   if (v->row(v->cursor)->is_dir() || !v->selection.count) {
-    open_row(m, v->cursor);
+    open_row_one(m, v->cursor, false);
     return;
   }
   // Files: each selected one opens (a selected folder would navigate away: only the cursor's does).
   u32 opened = 0;
   for (u32 r = 0; r < v->count() && opened < 32; r++)
     if (v->selected(r) && !v->row(r)->is_dir()) {
-      open_row(m, r);
+      open_row_one(m, r, false);
       opened++;
     }
 }
@@ -2230,6 +2253,7 @@ void toggle_tag(Model* m, Str path, u32 tag) {
 void set_sort(Model* m, fs::SortBy by, bool descending) {
   FolderView* v = active_view(m);
   if (!v) return;
+  clear_status(m);
   fs::SortOptions sort = v->sort;
   sort.by = by;
   sort.descending = descending;
@@ -2260,6 +2284,7 @@ void sort_by_column(Model* m, Column c) {
 
 void set_filter(Model* m, Str text) {
   if (m->filter.str() == text) return;
+  clear_status(m);
   set_string(m->filter, text);
   // Typed while a navigation lists: it filters the folder that opens.
   if (Tab* t = active_tab(m); t && t->pending) t->pending->clears_filter = false;
@@ -2297,6 +2322,7 @@ void set_filter(Model* m, Str text) {
 
 void set_fuzzy(Model* m, bool on) {
   if (m->fuzzy == on) return;
+  clear_status(m);
   m->fuzzy = on;
   if (FolderView* v = active_view(m)) {
     build_view(v);
@@ -2307,6 +2333,7 @@ void set_fuzzy(Model* m, bool on) {
 
 void set_show_hidden(Model* m, bool on) {
   if (m->settings.show_hidden == on) return;
+  clear_status(m);
   m->settings.show_hidden = on;
   tree_reload(m);
   for (Tab* t : m->tabs) {
@@ -2338,6 +2365,7 @@ void set_sidebar_width(Model* m, f32 w) {
 
 void set_view_mode(Model* m, ViewMode mode) {
   if (m->settings.view == mode) return;
+  clear_status(m);
   m->settings.view = mode;
   m->focus_list_seq++;
   for (Tab* t : m->tabs) {
@@ -2353,6 +2381,7 @@ void set_view_mode(Model* m, ViewMode mode) {
 
 void set_preview(Model* m, bool on) {
   if (m->settings.preview == on) return;
+  clear_status(m);
   m->settings.preview = on;
   notify(m, ChangedSettings);
 }
@@ -2363,6 +2392,7 @@ void set_preview(Model* m, bool on) {
 void click_row(Model* m, u32 row, u8 mods) {
   FolderView* v = active_view(m);
   if (!v || row >= v->count()) return;
+  clear_status(m);
   v->restore.active = false;
   if (mods & ClickRange) {
     u32 a = v->anchor != kNoRow ? v->anchor : (v->cursor != kNoRow ? v->cursor : row);
@@ -2386,6 +2416,7 @@ void click_row(Model* m, u32 row, u8 mods) {
 void click_empty(Model* m) {
   FolderView* v = active_view(m);
   if (!v) return;
+  clear_status(m);
   v->restore.active = false;
   clear_selection(v);
   check_selection(v);
@@ -2395,6 +2426,7 @@ void click_empty(Model* m) {
 void move_cursor(Model* m, u32 row, bool extend, bool keep) {
   FolderView* v = active_view(m);
   if (!v || !v->count()) return;
+  clear_status(m);
   if (v->restore.active) {
     // Keep the new cursor in view as batches arrive. Only a selection-changing move supersedes the saved names.
     v->restore.viewport = RestoreViewport::FollowCursor;
@@ -2445,6 +2477,7 @@ void toggle_cursor(Model* m) {
   if (!v) return;
   v->typed.clear();  // Windows sends Ctrl+Space's space as text too: it ends the typing, it is not typed
   if (v->cursor == kNoRow) return;
+  clear_status(m);
   v->restore.active = false;
   toggle_row(v, v->cursor);
   set_anchor(v, v->cursor);
@@ -2455,6 +2488,7 @@ void toggle_cursor(Model* m) {
 void select_all(Model* m) {
   FolderView* v = active_view(m);
   if (!v) return;
+  clear_status(m);
   v->restore.active = false;
   IW_TEST_FILES_VISIT(v->view.len);
   for (u32 i : v->view) v->marks[i] |= MarkSelected;
@@ -2473,6 +2507,7 @@ void type_select(Model* m, Str text) {
   // A space starts no prefix: it is the Space key's text (the platform sends it with the key). In a
   // prefix it is part of the name ("my f").
   if (!v->typed.len() && text == " ") return;
+  clear_status(m);
   v->typed_at = now;
   v->typed.append(text);
   ArenaScope scope(scratch());
@@ -3122,8 +3157,9 @@ static OpRecord* op_launch(Model* m, fs::OpOptions o, Str title, const OpExtra& 
     wait_for_record(r, blocker);
   } else start_record(m, r, o);
   u32 changed = ChangedOps;
-  if (m->clipboard_notice) {
+  if (m->status.len() || m->status_error || m->clipboard_notice) {
     m->status.clear();
+    m->status_error = false;
     m->clipboard_notice = false;
     changed |= ChangedStatus;
   }
@@ -3151,6 +3187,7 @@ void delete_selection(Model* m, bool permanent) {
   ArenaScope scope(scratch());
   Slice<const Str> paths = selected_paths(m, scratch());
   if (!paths.len) return;
+  clear_status(m);
   if (permanent) {
     m->dialog = Dialog{};
     m->dialog.kind = DialogKind::ConfirmDelete;
@@ -3182,6 +3219,7 @@ void confirm_delete(Model* m) {
 void rename_start(Model* m) {
   FolderView* v = active_view(m);
   if (!v || v->cursor == kNoRow) return;
+  clear_status(m);
   Str name = v->row(v->cursor)->name();
   m->rename = Edit{};
   m->rename.active = true;
@@ -3200,6 +3238,7 @@ void rename_set_text(Model* m, Str text) {
 
 void rename_cancel(Model* m) {
   if (!m->rename.active) return;
+  clear_status(m);
   m->rename = Edit{};
   notify(m, ChangedEdit | ChangedRows);
   focus_list(m);
@@ -3207,6 +3246,7 @@ void rename_cancel(Model* m) {
 
 void rename_commit(Model* m) {
   if (!m->rename.active) return;
+  clear_status(m);
   FolderView* v = active_view(m);
   Str text = trim_spaces(m->rename.text.str());
   if (!v || v->id != m->rename.view_id || text == m->rename.original.str() || !text.len()) {
@@ -3297,6 +3337,7 @@ static void clipboard_notice(Model* m, const char* action, usize count, const ch
   m->status.appendf("%s %u %s%s", action, (unsigned)count, noun, count == 1 ? "" : "s");
   m->status_error = false;
   m->clipboard_notice = true;
+  m->status_seq++;
   notify(m, ChangedStatus);
 }
 
@@ -3304,6 +3345,7 @@ void copy_selection(Model* m, bool cut) {
   ArenaScope scope(scratch());
   Slice<const Str> paths = selected_paths(m, scratch());
   if (!paths.len) return;
+  clear_status(m);
   if (!m->host.clipboard_write || !m->host.clipboard_write(paths, cut)) {
     set_status(m, "Cannot write to the clipboard", true);
     return;
@@ -3356,6 +3398,7 @@ static bool read_paste(Model* m, u64 seq, Slice<const Str>* paths, bool* cut) {
 void paste(Model* m) {
   FolderView* v = active_view(m);
   if (!v) return;
+  clear_status(m);
   ArenaScope scope(scratch());
   clipboard_check(m);
   // Cut or copied, here or in another app: the clipboard says (the same paths copied elsewhere
@@ -3415,6 +3458,7 @@ void copy_paths_text(Model* m) {
   ArenaScope scope(scratch());
   Slice<const Str> paths = selected_paths(m, scratch());
   if (!paths.len) return;
+  clear_status(m);
   String text;
   for (u32 i = 0; i < paths.len; i++) {
     if (i) text.append('\n');
@@ -3705,6 +3749,7 @@ static void count_next(Model* m) {
 void show_properties(Model* m) {
   FolderView* v = active_view(m);
   if (!v || v->cursor == kNoRow) return;
+  clear_status(m);
   const fs::Entry* e = v->row(v->cursor);
   count_stop(m);
   m->dialog = Dialog{};
@@ -3725,6 +3770,7 @@ void show_properties(Model* m) {
 }
 
 void show_theme(Model* m) {
+  clear_status(m);
   count_stop(m);
   m->dialog = Dialog{};
   m->dialog.kind = DialogKind::Theme;
@@ -3740,6 +3786,7 @@ void close_dialog(Model* m) {
 }
 
 void menu_open(Model* m, V2 pos, bool on_row) {
+  clear_status(m);
   clipboard_check(m);
   m->menu.open = true;
   m->menu.pos = pos;
@@ -3750,6 +3797,7 @@ void menu_open(Model* m, V2 pos, bool on_row) {
 }
 
 void menu_open_tab(Model* m, V2 pos, u32 tab_id) {
+  clear_status(m);
   m->menu.open = true;
   m->menu.pos = pos;
   m->menu.on_row = false;
@@ -3777,6 +3825,7 @@ void focus_filter(Model* m) {
 // Address field
 
 void address_start(Model* m) {
+  clear_status(m);
   FolderView* v = active_view(m);
   m->address.active = true;
   set_string(m->address.text, v ? v->path.str() : Str());
@@ -3792,6 +3841,7 @@ void address_set_text(Model* m, Str text) {
 
 void address_cancel(Model* m) {
   if (!m->address.active) return;
+  clear_status(m);
   m->address = Edit{};
   notify(m, ChangedEdit);
   focus_list(m);
@@ -3867,6 +3917,7 @@ static Str normalize_path(Arena& a, Str p) {
 
 void address_commit(Model* m) {
   if (!m->address.active) return;
+  clear_status(m);
   ArenaScope scope(scratch());
   Str text = trim_spaces(m->address.text.str());
   if (text.len() >= 2 && text[0] == '"' && text[text.len() - 1] == '"') text = sub(text, 1, text.len() - 2);

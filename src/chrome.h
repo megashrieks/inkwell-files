@@ -570,6 +570,7 @@ inline Node* FilterBox(Ui& ui) {
                       using platform::Key;
                       if (e.key == Key::Escape) {
                         e.prevent_default();
+                        clear_status(m);
                         set_filter(m, "");
                         focus_list(m);
                       } else if (e.key == Key::Down || e.key == Key::Enter) {
@@ -820,8 +821,24 @@ inline Node* OpsPanel(Ui& ui) {
 // ---------------------------------------------------------------------------------------------
 // Status bar: items, the selection and its size, free space, the last message.
 
+constexpr f64 kNoticeDismissMs = 4000.0;
+
 inline Node* StatusBar(Ui& ui) {
   Model* m = use_model(ui, ChangedRows | ChangedSelection | ChangedStatus | ChangedVolumes | ChangedTabs | ChangedNav);
+  u64 seq = m->status_seq;
+  bool notice = m->status.len() > 0 && !m->status_error;
+  Ui* u = &ui;
+  ui.use_effect(
+      [m, u, seq, notice]() -> Fn<void()> {
+        if (!notice) return nullptr;
+        TimerId tid = u->set_timeout(
+            [m, seq] {
+              if (m->status_seq == seq && !m->status_error) clear_status(m);
+            },
+            kNoticeDismissMs);
+        return [u, tid] { u->clear_timer(tid); };
+      },
+      seq, notice);
   FolderView* v = active_view(m);
   ArenaScope scope(scratch());
   Str items, selection, space, timing;
@@ -859,11 +876,27 @@ inline Node* StatusBar(Ui& ui) {
     }
     if (v->t_done) timing = ui.fmt("listed in %.0f ms", (f64)(v->t_done - v->t_start) * 1e-6);
   }
+  Node* status_node = nullptr;
+  if (m->status.len()) {
+    if (m->status_error) {
+      status_node = ui.div(
+          "flex min-w-0 items-center gap-1",
+          ui.text("truncate text-destructive", m->status.str())->test_id("status-text"),
+          ui.el(Tag::Button,
+                "inline-flex size-4 shrink-0 items-center justify-center rounded-none text-destructive/75 "
+                "outline-none transition-colors hover:bg-destructive/15 hover:text-destructive "
+                "focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-3",
+                ui.icon("", icons::X))
+              ->aria("label", "Dismiss error")
+              ->tab_index(-1)
+              ->test_id("status-dismiss")
+              ->on_click([m] { clear_status(m); }));
+    } else {
+      status_node = ui.text("truncate text-foreground", m->status.str())->test_id("status-text");
+    }
+  }
   return ui.div("flex h-6 shrink-0 items-center gap-3 border-t bg-background px-4 text-xs text-muted-foreground",
-                ui.text("tabular-nums", items), selection.len() ? ui.text("tabular-nums", selection) : nullptr,
-                m->status.len() ? ui.text(m->status_error ? Str("truncate text-destructive") : Str("truncate text-foreground"),
-                                           m->status.str())
-                                 : nullptr,
+                ui.text("tabular-nums", items), selection.len() ? ui.text("tabular-nums", selection) : nullptr, status_node,
                 ui.div("flex-1"), timing.len() ? ui.text("tabular-nums", timing) : nullptr,
                 space.len() ? ui.text("tabular-nums", space) : nullptr)
       ->role("status")

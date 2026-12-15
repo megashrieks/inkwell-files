@@ -8998,6 +8998,134 @@ TEST(files_drives_unified_hover_active_and_click) {
   s.ui.unmount();
 }
 
+// Status bar errors stay visible on the triggering event, offer an inline close button, and
+// auto-dismiss on subsequent user interaction (click outside status bar, navigation, tab switch,
+// selection change, Escape, or starting another command). Non-error notices auto-dismiss shortly.
+TEST(files_status_bar_auto_dismiss) {
+  Fixture f;
+  ArenaScope scope(scratch());
+  TempDir d("files-status-dismiss");
+  const char* names[] = {"folder_a/", "folder_a/one.txt", "folder_a/two.txt", "folder_b/", "folder_b/three.txt"};
+  make_files(d, names, IW_COUNT(names));
+  f.m.host.open = [](Str) { return false; };
+
+  auto add_place = [&](Str name, Str path) {
+    auto& p = f.m.places.emplace();
+    p.kind = fs::PlaceKind::Documents;
+    p.name.append(name);
+    p.path.append(path);
+  };
+  add_place("Alpha", d.at("folder_a"));
+  add_place("Beta", d.at("folder_b"));
+  add_place("Missing", d.at("missing_folder"));
+
+  files::tab_open(&f.m, d.at("folder_a"));
+  REQUIRE(f.wait_listed());
+  files::tab_open(&f.m, d.at("folder_b"), false);
+  REQUIRE(f.wait_listed());
+
+  g_ui_model = &f.m;
+  ui::testing::Screen s(ui::testing::ScreenOptions{.viewport = {1100, 700}});
+  s.on_error = [](const char* msg) { test::fail(__FILE__, __LINE__, "%s", msg); };
+  g_ui_rt = &s.rt;
+  s.mount(FilesPage);
+  s.act();
+  using ui::testing::Role;
+
+  auto trigger_sync_error = [&] {
+    Element* list = file_list(s);
+    Element* row = s.within(list).get_by_text("one.txt");
+    s.double_click(row);
+    s.act();
+    REQUIRE(f.m.status.len() > 0 && f.m.status_error);
+    REQUIRE(s.query_by_test_id("status-text") != nullptr);
+    REQUIRE(s.query_by_test_id("status-dismiss") != nullptr);
+  };
+
+  // 1. Triggering click on a broken/protected sidebar folder raises an error and preserves it.
+  Element* sidebar = s.get_by_role(Role::Complementary, "Sidebar");
+  Element* missing = s.within(sidebar).get_by_role(Role::Button, "Missing");
+  s.click(missing);
+  REQUIRE(wait_for([&] { return f.m.status.len() > 0 && f.m.status_error; }));
+  s.act();
+  Element* text = s.query_by_test_id("status-text");
+  Element* close = s.query_by_test_id("status-dismiss");
+  REQUIRE(text != nullptr && close != nullptr);
+
+  // Errors stay visible over time (do not time out) and when clicking inside the status bar.
+  s.advance(10000.0);
+  EXPECT(f.m.status.len() > 0 && f.m.status_error);
+  s.click(text);
+  EXPECT(f.m.status.len() > 0 && f.m.status_error);
+
+  // 2. Inline X button dismisses the error explicitly.
+  s.click(close);
+  EXPECT_EQ(f.m.status.len(), 0u);
+  EXPECT(s.query_by_test_id("status-text") == nullptr);
+  EXPECT(s.query_by_test_id("status-dismiss") == nullptr);
+
+  // 3. Synchronous error on double-clicking an unopenable file is NOT cleared by the triggering click.
+  trigger_sync_error();
+
+  // 4. Subsequent click outside the status bar (even on inert chrome) dismisses the error.
+  s.click(s.get_by_test_id("titlebar-gap"));
+  EXPECT_EQ(f.m.status.len(), 0u);
+  EXPECT(s.query_by_test_id("status-dismiss") == nullptr);
+
+  // 5. Folder navigation dismisses the error.
+  trigger_sync_error();
+  files::navigate(&f.m, d.at("folder_b"));
+  REQUIRE(f.wait_listed());
+  s.act();
+  EXPECT_EQ(f.m.status.len(), 0u);
+  files::navigate(&f.m, d.at("folder_a"));
+  REQUIRE(f.wait_listed());
+  s.act();
+
+  // 6. Tab switch dismisses the error.
+  trigger_sync_error();
+  files::tab_activate(&f.m, 1);
+  s.act();
+  EXPECT_EQ(f.m.status.len(), 0u);
+  files::tab_activate(&f.m, 0);
+  s.act();
+
+  // 7. Selection change via keyboard dismisses the error.
+  trigger_sync_error();
+  s.key(platform::Key::Down);
+  EXPECT_EQ(f.m.status.len(), 0u);
+
+  // 8. Escape dismisses the error.
+  trigger_sync_error();
+  s.key(platform::Key::Escape);
+  EXPECT_EQ(f.m.status.len(), 0u);
+
+  // 9. Starting another command (Ctrl+K command palette) dismisses the error.
+  trigger_sync_error();
+  u32 mod = platform::ModCtrl;
+#if IW_OS_MACOS
+  mod = platform::ModSuper;
+#endif
+  s.key(platform::Key::K, mod);
+  EXPECT_EQ(f.m.status.len(), 0u);
+  EXPECT(s.query_by_test_id("command-palette") != nullptr);
+  s.key(platform::Key::Escape);
+
+  // 10. Non-error notices show no close button and auto-dismiss after a short duration.
+  files::undo(&f.m);
+  s.act();
+  REQUIRE(f.m.status.len() > 0 && !f.m.status_error);
+  EXPECT(s.query_by_test_id("status-text") != nullptr);
+  EXPECT(s.query_by_test_id("status-dismiss") == nullptr);
+  s.advance(1000.0);
+  EXPECT(f.m.status.len() > 0);
+  s.advance(files::kNoticeDismissMs);
+  EXPECT_EQ(f.m.status.len(), 0u);
+  EXPECT(s.query_by_test_id("status-text") == nullptr);
+
+  s.ui.unmount();
+}
+
 // Once warm, a keystroke in the palette allocates nothing and renders none of the app's components
 // (the list and its cells, the sidebar, the palette's own), only the Command component's.
 TEST(files_palette_typing_allocates_nothing) {
