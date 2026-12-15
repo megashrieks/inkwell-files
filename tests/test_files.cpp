@@ -8887,6 +8887,117 @@ TEST(files_compact_ui_and_new_tab_alignment) {
   s.ui.unmount();
 }
 
+// Drives sidebar unified block (#3): header and storage bar live inside one button so hovering
+// anywhere over the storage bar highlights both label and bar continuously in light and dark
+// themes, clicking navigates to that volume, and middle-clicking opens it in a new tab.
+TEST(files_drives_unified_hover_active_and_click) {
+  Fixture f;
+  ArenaScope scope(scratch());
+  TempDir d("files-ui-drives");
+  const char* names[] = {"vol_a/", "vol_a/one.txt", "vol_b/", "vol_b/two.txt"};
+  make_files(d, names, IW_COUNT(names));
+  constexpr u64 kGB = 1024ull * 1024 * 1024;
+  fs::Volume vols[] = {
+      {.path = d.at("vol_a"), .label = "Alpha", .total = 500 * kGB, .free = 200 * kGB, .available = 200 * kGB},
+      {.path = d.at("vol_b"), .label = "Beta", .total = 1000 * kGB, .free = 400 * kGB, .available = 400 * kGB},
+  };
+  files::set_volumes(&f.m, Slice<const fs::Volume>(vols, IW_COUNT(vols)));
+  files::tab_open(&f.m, d.at("vol_a"));
+  REQUIRE(f.wait_listed());
+
+  g_ui_model = &f.m;
+  ui::testing::Screen s(ui::testing::ScreenOptions{.viewport = {1100, 700}, .pixels = true});
+  s.on_error = [](const char* msg) { test::fail(__FILE__, __LINE__, "%s", msg); };
+  g_ui_rt = &s.rt;
+  files::window_theme(s.rt.theme);
+  s.mount(FilesPage);
+  s.act();
+  using ui::testing::Role;
+
+  auto is_descendant = [](Element* ancestor, Element* node) {
+    for (Element* p = node; p; p = p->parent)
+      if (p == ancestor) return true;
+    return false;
+  };
+  auto check_theme = [&](ThemeMode mode) {
+    s.rt.theme.set_mode(mode);
+    s.unhover();
+    s.act();
+
+    Element* sidebar = s.get_by_role(Role::Complementary, "Sidebar");
+    Element* drives = s.within(sidebar).get_by_role(Role::Group, "Drives");
+    REQUIRE(drives);
+    Array<Element*> btns = s.within(drives).get_all_by_role(Role::Button);
+    REQUIRE_EQ(btns.len, 2u);
+    Element* btn_a = btns[0];
+    Element* btn_b = btns[1];
+    Element* meter_a = s.within(btn_a).get_by_role(Role::Meter, "Used space");
+    Element* meter_b = s.within(btn_b).get_by_role(Role::Meter, "Used space");
+    Element* free_b = s.within(btn_b).get_by_text("400 GB free");
+    REQUIRE(meter_a && meter_b && free_b);
+    EXPECT(is_descendant(btn_b, meter_b));
+    EXPECT(is_descendant(btn_b, free_b));
+    Rect bb = s.box(btn_b), mb = s.box(meter_b), fb = s.box(free_b);
+    EXPECT(mb.y0 >= bb.y0 && mb.y1 <= bb.y1);
+    EXPECT(fb.y0 >= bb.y0 && fb.y1 <= bb.y1);
+
+    // Sample unhovered button background in both header and bar regions (left padding, clear of text/icons).
+    i32 sample_x = (i32)(bb.x0 + 3);
+    i32 header_y = (i32)(bb.y0 + 8);
+    i32 bar_y = (i32)((mb.y0 + mb.y1) * 0.5f);
+    Color idle_header = s.pixel(sample_x, header_y);
+    Color idle_bar = s.pixel(sample_x, bar_y);
+    EXPECT(idle_header == idle_bar);
+
+    // Active drive has continuous active background across header and bar.
+    EXPECT(find_attr(btn_a, "data-active") != nullptr);
+    EXPECT(find_attr(btn_b, "data-active") == nullptr);
+    Rect ba = s.box(btn_a), ma = s.box(meter_a);
+    Color active_header = s.pixel((i32)(ba.x0 + 3), (i32)(ba.y0 + 8));
+    Color active_bar = s.pixel((i32)(ba.x0 + 3), (i32)((ma.y0 + ma.y1) * 0.5f));
+    EXPECT(active_header == active_bar);
+    EXPECT(active_header != idle_header);
+
+    // Hovering on the storage bar area hits the unified drive button and highlights the whole block.
+    s.hover(meter_b);
+    EXPECT((btn_b->state & StateHover) != 0);
+    Color hover_header = s.pixel(sample_x, header_y);
+    Color hover_bar = s.pixel(sample_x, bar_y);
+    EXPECT(hover_header == hover_bar);
+    EXPECT(hover_header != idle_header);
+    EXPECT(hover_header == active_header);
+
+    // Clicking on the storage bar area navigates to vol_b and switches active styling.
+    s.click(meter_b);
+    REQUIRE(f.wait_listed());
+    s.unhover();
+    s.act();
+    EXPECT_EQ(f.view()->path.str(), d.at("vol_b"));
+    EXPECT(find_attr(btn_b, "data-active") != nullptr);
+    EXPECT(find_attr(btn_a, "data-active") == nullptr);
+
+    // Middle-clicking on vol_a's storage bar opens it in a new background tab (matching Places).
+    u32 tabs_before = f.m.tabs.len;
+    u32 active_before = f.m.active;
+    V2 at = center_of(s, meter_a);
+    s.pointer_down(at, platform::MouseButton::Middle);
+    s.pointer_up(at, platform::MouseButton::Middle);
+    EXPECT_EQ(f.m.tabs.len, tabs_before + 1);
+    EXPECT_EQ(f.m.active, active_before);
+    EXPECT_EQ(files::tab_path(f.m.tabs[tabs_before]), d.at("vol_a"));
+
+    // Reset back to single tab on vol_a for the next theme pass.
+    files::tab_close(&f.m, tabs_before);
+    files::navigate(&f.m, d.at("vol_a"));
+    REQUIRE(f.wait_listed());
+    s.act();
+  };
+
+  check_theme(ThemeMode::Light);
+  check_theme(ThemeMode::Dark);
+  s.ui.unmount();
+}
+
 // Once warm, a keystroke in the palette allocates nothing and renders none of the app's components
 // (the list and its cells, the sidebar, the palette's own), only the Command component's.
 TEST(files_palette_typing_allocates_nothing) {

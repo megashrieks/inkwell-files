@@ -13,6 +13,12 @@ constexpr Str kSideItem =
     "focus-visible:ring-1 focus-visible:ring-ring data-[active]:bg-primary-text/10 data-[active]:font-medium "
     "data-[active]:text-primary-text [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground "
     "hover:[&_svg]:text-primary-text data-[active]:[&_svg]:text-primary-text";
+constexpr Str kDriveItem =
+    "group/drive flex w-full min-w-0 shrink-0 cursor-default flex-col gap-1 rounded-none px-2 py-1.5 text-left text-xs "
+    "text-sidebar-foreground outline-none transition-colors hover:bg-primary-text/10 hover:text-primary-text "
+    "focus-visible:ring-1 focus-visible:ring-ring data-[active]:bg-primary-text/10 data-[active]:font-medium "
+    "data-[active]:text-primary-text [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground "
+    "hover:[&_svg]:text-primary-text data-[active]:[&_svg]:text-primary-text";
 constexpr Str kSideHeading = "flex h-6 items-center px-2 text-[11px] font-semibold text-muted-foreground";
 
 inline Node* side_section(Ui& ui, Str title, Str label, Node* body) {
@@ -93,26 +99,37 @@ inline Node* Drives(Ui& ui) {
         f64 used = vol.total ? 1.0 - (f64)vol.free / (f64)vol.total : 0.0;
         Str free = format_size(scratch(), vol.free);
         Model* mm = m;
+        Node* header = ui.div("flex w-full min-w-0 items-center gap-2", ui.icon("", volume_icon(vol)),
+                              ui.text("truncate", label));
         Node* fill = ui.div("h-full w-(--used) bg-primary data-[full]:bg-destructive")
                          ->var("--used", ui.fmt("%.1f%%", used * 100.0));
         if (used > 0.9) fill->data("full", Str());
-        Node* bar = vol.total ? ui.div("flex items-center gap-2 pr-1 pl-8",
-                                       ui.div("h-1 min-w-0 flex-1 overflow-hidden bg-muted", fill)
-                                           ->role("meter")
-                                           ->aria("label", "Used space")
-                                           ->aria("valuenow", ui.fmt("%d", (int)(used * 100.0))),
-                                       ui.text("shrink-0 text-xs text-muted-foreground tabular-nums",
-                                               ui.fmt("%.*s free", (int)free.len(), free.ptr)))
-                              : nullptr;
-        Node* item = ui.el(Tag::Button, kSideItem, ui.icon("", volume_icon(vol)), ui.text("truncate", label))
+        Node* bar = vol.total
+                        ? ui.div("flex w-full min-w-0 items-center gap-2 pl-[22px]",
+                                 ui.div("h-1 min-w-0 flex-1 overflow-hidden bg-muted "
+                                        "group-hover/drive:bg-primary-text/20 group-data-[active]/drive:bg-primary-text/20",
+                                        fill)
+                                     ->role("meter")
+                                     ->aria("label", "Used space")
+                                     ->aria("valuenow", ui.fmt("%d", (int)(used * 100.0))),
+                                 ui.text("shrink-0 text-[11px] leading-3.5 font-normal text-muted-foreground tabular-nums "
+                                         "group-hover/drive:text-primary-text/80 group-data-[active]/drive:text-primary-text/80",
+                                         ui.fmt("%.*s free", (int)free.len(), free.ptr)))
+                        : nullptr;
+        Node* item = ui.el(Tag::Button, kDriveItem, header, bar)
+                         ->key(path)
+                         ->aria("label", label)
                          ->tab_index(-1)
                          ->on_click([mm, path] {
                            String target(path);
                            navigate(mm, target.str());
                            focus_list(mm);
+                         })
+                         ->on_pointer_up([mm, path](Event& e) {
+                           if (e.button == platform::MouseButton::Middle) tab_open(mm, String(path).str(), false);
                          });
         if (same_path(path, here)) item->data("active", Str());
-        return ui.div("flex flex-col gap-0.5 pb-1.5", item, bar)->key(path);
+        return item;
       }));
 }
 
