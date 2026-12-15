@@ -18,17 +18,17 @@
 
 namespace files {
 
-constexpr f32 kRowH = 26;  // Model::row_h
+constexpr f32 kRowH = 24;  // Model::row_h
 // Merged into the table component's row, cell and header classes.
 constexpr Str kRowClasses =
-    "rounded-none border-0 transition-none cursor-default select-none hover:bg-accent/50 "
+    "rounded-none border-0 text-xs transition-none cursor-default select-none hover:bg-accent/50 "
     "data-[state=selected]:bg-primary-text/10 data-[state=selected]:hover:bg-primary-text/15 "
     "data-[cursor]:ring-1 data-[cursor]:ring-inset "
     "data-[cursor]:ring-ring";
-constexpr Str kHeadClasses = "h-8 text-xs font-semibold text-muted-foreground hover:text-foreground";
-constexpr Str kNameCell = "flex items-center gap-2 py-0";
-constexpr Str kInfoCell = "flex items-center py-0 text-muted-foreground tabular-nums";
-constexpr Str kSizeCell = "flex items-center justify-end py-0 text-muted-foreground tabular-nums";
+constexpr Str kHeadClasses = "h-7 text-xs font-semibold text-muted-foreground hover:text-foreground";
+constexpr Str kNameCell = "flex items-center gap-1.5 py-0 text-xs";
+constexpr Str kInfoCell = "flex items-center py-0 text-xs text-muted-foreground tabular-nums";
+constexpr Str kSizeCell = "flex items-center justify-end py-0 text-xs text-muted-foreground tabular-nums";
 constexpr Str kCellText = "min-w-0 truncate";
 constexpr Str kCutIcon = "opacity-50";
 constexpr Str kDropText = "min-w-0 truncate rounded-none bg-primary-text/15 ring-1 ring-primary-text/60";  // a folder a drag hovers
@@ -70,7 +70,7 @@ inline Node* RenameField(Ui& ui, const RenameProps& p) {
   });
   (void)p;
   return ui.el(Tag::Input,
-               "h-[22px] w-full min-w-0 rounded-none border border-ring bg-background px-1 text-sm outline-none "
+               "h-[20px] w-full min-w-0 rounded-none border border-ring bg-background px-1 text-xs outline-none "
                "selection:bg-primary selection:text-primary-foreground")
       ->attr("type", "text")
       ->aria("label", "New name")

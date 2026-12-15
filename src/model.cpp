@@ -2328,6 +2328,14 @@ void set_column_width(Model* m, Column c, f32 w) {
   notify(m, ChangedSettings);
 }
 
+void set_sidebar_width(Model* m, f32 w) {
+  w = clamp(w, 140.0f, 600.0f);
+  if (m->settings.sidebar == w && m->settings.sidebar_custom) return;
+  m->settings.sidebar = w;
+  m->settings.sidebar_custom = true;
+  notify(m, ChangedSettings);
+}
+
 void set_view_mode(Model* m, ViewMode mode) {
   if (m->settings.view == mode) return;
   m->settings.view = mode;
@@ -4300,6 +4308,10 @@ static Str percent_decode(Arena& a, Str s) {
 bool settings_load(Str path, SavedState* out) {
   Array<u8> data;
   if (!file_read(path, &data)) return false;
+  bool has_sidebar = false;
+  f32 sidebar_val = kDefaultSidebar;
+  bool has_sidebar_custom = false;
+  bool sidebar_custom_val = false;
   Str text((const char*)data.data, data.len);
   for (usize i = 0; i < text.len();) {
     isize nl = find(text, '\n', i);
@@ -4327,7 +4339,15 @@ bool settings_load(Str path, SavedState* out) {
     } else if (key == "hidden") {
       if (parse_i64(val, v)) out->settings.show_hidden = v[0] != 0;
     } else if (key == "sidebar") {
-      if (parse_i64(val, v)) out->settings.sidebar = clamp((f32)v[0], 140.0f, 600.0f);
+      if (parse_i64(val, v)) {
+        sidebar_val = clamp((f32)v[0], 140.0f, 600.0f);
+        has_sidebar = true;
+      }
+    } else if (key == "sidebar_custom") {
+      if (parse_i64(val, v)) {
+        sidebar_custom_val = v[0] != 0;
+        has_sidebar_custom = true;
+      }
     } else if (key == "view") {
       if (val == "grid") out->settings.view = ViewMode::Grid;
       else if (val == "list") out->settings.view = ViewMode::List;
@@ -4350,6 +4370,16 @@ bool settings_load(Str path, SavedState* out) {
     } else if (key == "maximized") {
       if (parse_i64(val, v)) out->maximized = v[0] != 0;
     }
+  }
+  if (has_sidebar) {
+    // Untouched settings from earlier builds wrote sidebar=232 without sidebar_custom; migrate
+    // those to the compact default while preserving explicitly resized widths.
+    bool custom = has_sidebar_custom ? sidebar_custom_val
+                                     : (sidebar_val != kLegacyDefaultSidebar && sidebar_val != kDefaultSidebar);
+    out->settings.sidebar_custom = custom;
+    out->settings.sidebar = (!custom && sidebar_val == kLegacyDefaultSidebar) ? kDefaultSidebar : sidebar_val;
+  } else if (has_sidebar_custom) {
+    out->settings.sidebar_custom = sidebar_custom_val;
   }
   return true;
 }
@@ -4375,6 +4405,7 @@ static String settings_text(const SavedState& s) {
             (int)s.settings.widths[3]);
   o.appendf("hidden=%d\n", s.settings.show_hidden ? 1 : 0);
   o.appendf("sidebar=%d\n", (int)s.settings.sidebar);
+  if (s.settings.sidebar_custom) o.append("sidebar_custom=1\n");
   o.appendf("view=%s\n", s.settings.view == ViewMode::Grid ? "grid" : "list");
   o.appendf("preview=%d\n", s.settings.preview ? 1 : 0);
   if (s.settings.theme) o.appendf("theme=%s\n", s.settings.theme->id);

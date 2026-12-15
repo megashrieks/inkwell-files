@@ -38,7 +38,7 @@ struct GridLayout {
   Recency rc;
 };
 
-constexpr f32 kTileGap = 12, kTileMin = 216, kGridPadX = 24;
+constexpr f32 kTileGap = 8, kTileMin = 196, kGridPadX = 16;
 
 inline u32 grid_tile_lines(const GridLayout& l, u32 i) { return (l.g[i].count + l.cols - 1) / l.cols; }
 
@@ -198,13 +198,13 @@ inline u32 grid_pointer_row(VirtualListHandle list, const Event& e) {
 // Cards
 
 constexpr Str kTile =
-    "relative flex h-[92px] min-w-0 flex-1 basis-0 cursor-default flex-col justify-between rounded-none border border-border "
-    "bg-card p-3 text-card-foreground select-none transition-colors hover:border-primary-text/50 data-[tagged]:py-2 "
+    "relative flex h-[78px] min-w-0 flex-1 basis-0 cursor-default flex-col justify-between rounded-none border border-border "
+    "bg-card p-2.5 text-card-foreground select-none transition-colors hover:border-primary-text/50 data-[tagged]:py-1.5 "
     "data-[state=selected]:border-primary-text data-[state=selected]:bg-primary-text/10 data-[cursor]:ring-1 "
     "data-[cursor]:ring-ring data-[drop]:border-primary-text data-[drop]:ring-1 data-[drop]:ring-primary-text";
-constexpr Str kTileIcon = "flex size-8 shrink-0 items-center justify-center rounded-none [&_svg]:size-4";
+constexpr Str kTileIcon = "flex size-7 shrink-0 items-center justify-center rounded-none [&_svg]:size-3.5";
 constexpr Str kPill =
-    "inline-flex h-5 shrink-0 items-center rounded-none border border-border px-1.5 text-[11px] leading-none font-medium";
+    "inline-flex h-4 shrink-0 items-center rounded-none border border-border px-1 text-[10px] leading-none font-medium";
 constexpr Str kPillMuted = "text-muted-foreground";
 
 // "PDF" for "report.pdf": the extension upper-cased, for a pill.
@@ -252,7 +252,7 @@ inline Node* file_art(Ui& ui, const FolderView* v, const fs::Entry* e, const Kin
     Str label = ext.len() == 3 || ext.len() == 4 ? ext_label(ui, ext) : Str();
     if (label == "PNG" || label == "JPG" || label == "JPEG") {
       Str path = ui.str(fs::path_join(scratch(), v->path.str(), e->name()));
-      return img(ui, preview ? Str("size-full object-contain") : cut ? Str("size-8 rounded-none object-cover opacity-50") : Str("size-8 rounded-none object-cover"), path)
+      return img(ui, preview ? Str("size-full object-contain") : cut ? Str("size-7 rounded-none object-cover opacity-50") : Str("size-7 rounded-none object-cover"), path)
           ->data("src-version", ui.fmt("%llu:%lld", (unsigned long long)e->size, (long long)e->modified));
     }
   }
@@ -278,15 +278,15 @@ inline Node* grid_tile(Ui& ui, const GridLayout& l, const FolderView* v, u32 r) 
   u8 tags = m->tags.count() ? m->tags.get(fs::path_join(scratch(), v->path.str(), e->name())) : 0;
   Node* tile = ui.div(
       kTile,
-      ui.div("flex min-w-0 items-center gap-2.5", ui.div(ui.fmt("%.*s %.*s", (int)kTileIcon.len(), kTileIcon.ptr,
-                                                                (int)tint.tile.len(), tint.tile.ptr),
-                                                        file_art(ui, v, e, tint, false, (marks & MarkCut) != 0)),
+      ui.div("flex min-w-0 items-center gap-2", ui.div(ui.fmt("%.*s %.*s", (int)kTileIcon.len(), kTileIcon.ptr,
+                                                              (int)tint.tile.len(), tint.tile.ptr),
+                                                      file_art(ui, v, e, tint, false, (marks & MarkCut) != 0)),
              ui.div("flex min-w-0 flex-1 flex-col",
                     renaming ? ui.c(RenameField, RenameProps{m})->key(1)
-                             : ui.text("truncate text-sm leading-5 font-medium", e->name()),
-                    ui.text("truncate text-xs leading-4 text-muted-foreground", ui.str(type.name)))),
+                             : ui.text("truncate text-xs leading-4 font-medium", e->name()),
+                    ui.text("truncate text-[11px] leading-3.5 text-muted-foreground", ui.str(type.name)))),
       tags ? tag_pills(ui, m, tags, extension, false) : nullptr,
-      ui.div("flex min-w-0 items-center gap-2 text-xs text-muted-foreground", tags ? nullptr : extension,
+      ui.div("flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground", tags ? nullptr : extension,
              ui.text("min-w-0 truncate tabular-nums", ui.str(when)), ui.div("flex-1"),
              size.len() ? ui.text("shrink-0 tabular-nums", ui.str(size)) : nullptr));
   tile->data("row", ui.fmt("%u", r))
@@ -308,9 +308,9 @@ inline Node* grid_line(Ui& ui, const GridLayout& l, u32 line) {
   const GridGroup& g = l.g[i];
   if (line == l.first[i]) {
     ArenaScope scope(scratch());
-    return ui.div("flex items-center gap-2 bg-background px-6 pt-4 pb-2.5", ui.div(grid_group_dot(g.kind)),
-                  ui.text("text-sm leading-5 font-semibold", grid_group_label(g.kind)),
-                  ui.text("text-xs text-muted-foreground tabular-nums", ui.str(format_count(scratch(), g.count))))
+    return ui.div("flex items-center gap-1.5 bg-background px-4 pt-3 pb-1.5", ui.div(grid_group_dot(g.kind)),
+                  ui.text("text-xs leading-4 font-semibold", grid_group_label(g.kind)),
+                  ui.text("text-[11px] text-muted-foreground tabular-nums", ui.str(format_count(scratch(), g.count))))
         ->role("heading");
   }
   u32 from = g.start + (line - l.first[i] - 1) * l.cols, to = min(from + l.cols, g.start + g.count);
@@ -318,7 +318,7 @@ inline Node* grid_line(Ui& ui, const GridLayout& l, u32 line) {
   u32 k = 0;
   for (u32 r = from; r < to; r++) kids[k++] = grid_tile(ui, l, v, r);
   while (k < l.cols) kids[k++] = ui.div("min-w-0 flex-1 basis-0");
-  return ui.div("flex gap-3 px-6 pb-3", Slice<Node*>(kids, k))->role("presentation");
+  return ui.div("flex gap-2 px-4 pb-2", Slice<Node*>(kids, k))->role("presentation");
 }
 
 // The keys of the focused grid: the arrows, Page Up and Page Down in two dimensions, Home, End, the
@@ -339,7 +339,7 @@ inline void grid_key(Model* m, VirtualListHandle list, const GridLayout& l, Even
     case Key::PageUp:
     case Key::PageDown: {
       if (ctrl && shift) return;  // the window's: moves the tab
-      u32 lines = max(1u, (u32)(list.viewport_height() / (92 + kTileGap)));
+      u32 lines = max(1u, (u32)(list.viewport_height() / (78 + kTileGap)));
       to = c == kNoRow ? 0 : grid_step(l, c, e.key == Key::PageUp ? -1 : 1, lines);
       break;
     }
@@ -356,7 +356,7 @@ inline void grid_key(Model* m, VirtualListHandle list, const GridLayout& l, Even
         u32 line = grid_line_of_row(l, c), col = (c - l.g[grid_group_of_row(l, c)].start) % l.cols;
         f32 w = (box.x1 - box.x0 - 2 * kGridPadX - kTileGap * (f32)(l.cols - 1)) / (f32)l.cols;
         at = {box.x0 + kGridPadX + (w + kTileGap) * (f32)col + 40,
-              box.y0 + (f32)(list.row_offset(line) - list.scroll_offset()) + 46};
+              box.y0 + (f32)(list.row_offset(line) - list.scroll_offset()) + 39};
       }
       at.y = clamp(at.y, box.y0, box.y1);
       menu_open(m, at, c != kNoRow);
@@ -496,7 +496,7 @@ inline Node* FileGrid(Ui& ui) {
                                       u32 r = gl.g[g].start + (i - gl.first[g] - 1) * gl.cols;
                                       return r < fv->count() ? (u64)(uintptr_t)fv->row(r) : i;
                                     },
-                                .estimate = 104,
+                                .estimate = 86,
                                 .overscan = 0,
                                 .padding_top = 4,
                                 .padding_bottom = 16,
@@ -591,17 +591,17 @@ inline Node* prop_grid(Ui& ui, Slice<const PropRow> rows) {
   u32 k = 0;
   for (const PropRow& r : rows)
     if (r.value.len() || r.editor)
-      kids[k++] = ui.div("flex min-w-0 items-baseline gap-3 text-sm leading-5",
-                         ui.text("w-14 shrink-0 text-muted-foreground lg:w-24", r.label),
+      kids[k++] = ui.div("flex min-w-0 items-baseline gap-2 text-xs leading-4",
+                         ui.text("w-14 shrink-0 text-muted-foreground lg:w-20", r.label),
                          r.editor ? r.editor : ui.text("min-w-0 flex-1 truncate tabular-nums", r.value)->attr("title", r.value));
-  return ui.div("flex flex-col gap-2.5", Slice<Node*>(kids, k));
+  return ui.div("flex flex-col gap-1.5", Slice<Node*>(kids, k));
 }
 
 // A section with a heading that folds it.
 inline Node* pane_section(Ui& ui, Str title, bool open, Fn<void()> toggle, Node* body) {
-  return ui.div("flex flex-col gap-3 border-t pt-4",
+  return ui.div("flex flex-col gap-2 border-t pt-3",
                 ui.el(Tag::Button,
-                      "flex w-full items-center gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground "
+                      "flex w-full items-center gap-1.5 text-[11px] font-semibold tracking-wide text-muted-foreground "
                       "uppercase outline-none hover:text-foreground focus-visible:text-foreground [&_svg]:size-3.5",
                       ui.icon("", open ? icons::ChevronDown : icons::ChevronRight), title)
                     ->aria("expanded", open ? Str("true") : Str("false"))
@@ -685,14 +685,14 @@ inline Node* PreviewPane(Ui& ui) {
           ->aria("label", "Hide preview")
           ->tab_index(-1)
           ->on_click([m] { set_preview(m, false); }));
-  Node* hero = ui.div(ui.fmt("flex h-36 shrink-0 items-center justify-center rounded-none border border-border %.*s [&_svg]:size-12",
+  Node* hero = ui.div(ui.fmt("flex h-28 shrink-0 items-center justify-center rounded-none border border-border %.*s [&_svg]:size-10",
                              (int)tint.tile.len(), tint.tile.ptr),
                       file_art(ui, v, e, tint, true));
-  Node* name = ui.div("flex flex-col gap-1.5", ui.text("text-lg leading-6 font-semibold break-words", title),
-                      subtitle.len() ? ui.text("text-sm text-muted-foreground", subtitle) : nullptr, pills);
+  Node* name = ui.div("flex flex-col gap-1", ui.text("text-base leading-5 font-semibold break-words", title),
+                      subtitle.len() ? ui.text("text-xs text-muted-foreground", subtitle) : nullptr, pills);
   bool has_activity = activity[0].value.len() || activity[1].value.len() || activity[2].value.len();
-  return ui.el(Tag::Aside, "flex w-40 shrink-0 flex-col gap-4 overflow-y-auto border-l bg-background px-3 py-4 "
-                           "sm:w-48 lg:w-80 lg:px-5",
+  return ui.el(Tag::Aside, "flex w-40 shrink-0 flex-col gap-3 overflow-y-auto border-l bg-background px-3 py-3 "
+                           "sm:w-44 lg:w-72 lg:px-4",
                head, hero, name,
                pane_section(ui, "Details", !(f & 1), [folded] { folded.set(folded.get() ^ 1u); },
                             prop_grid(ui, Slice<const PropRow>(details, IW_COUNT(details)))),

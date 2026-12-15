@@ -3717,7 +3717,7 @@ TEST(files_toolbar_toggles_fill_the_group) {
   EXPECT_EQ(s.box(grid).x1, s.box(list).x0);
   EXPECT_EQ(list->style->layout.border[SideLeft], 1);
   EXPECT_EQ(grid->style->layout.border[SideLeft], 0);
-  EXPECT_EQ(s.box(toolbar).h(), 32);
+  EXPECT_EQ(s.box(toolbar).h(), 28);
 }
 
 // The tree shows every root and at most 2,000 folders below them. Where that cuts a folder's
@@ -5265,10 +5265,10 @@ TEST(files_ui_thumbnail_mixed_recycling) {
   ui::testing::Screen s({.viewport = {1100, 700}, .pixels = true});
   s.mount(files::FilesApp, files::FilesAppProps{&f.m, &s.rt, nullptr, &link});
   auto page = [&](u32 line) { link.list.scroll_to_index(line, ScrollAlign::Start); s.act(); };
-  for (u32 i = 0; i < 3; i++) { page(27); page(4); }
+  for (u32 i = 0; i < 3; i++) { page(20); page(4); }
   auto warm = image_stats(&s.doc);
   auto before = heap_alloc_count();
-  for (u32 i = 0; i < 4; i++) { page(27); page(4); }
+  for (u32 i = 0; i < 4; i++) { page(20); page(4); }
   auto growth = heap_alloc_count() - before;
   auto after = image_stats(&s.doc);
   printf("  mixed PNG/TXT: 8 warm page changes, %llu allocations, %u new decodes\n",
@@ -5279,7 +5279,7 @@ TEST(files_ui_thumbnail_mixed_recycling) {
   REQUIRE(photo);
   Rect b = s.box(photo);
   EXPECT(s.pixel((i32)((b.x0 + b.x1) / 2), (i32)((b.y0 + b.y1) / 2)) == rgb(0x54aeb9));
-  page(27);
+  page(20);
   auto* note = s.get_by_role(ui::testing::Role::Option, "081.txt");
   REQUIRE(note);
   EXPECT(!thumbnail_in(note));
@@ -5324,7 +5324,7 @@ TEST(files_ui_thumbnail_scroll_work) {
     v->items[i] = &entries[i];
     v->view[i] = i;
     v->marks[i] = 0;
-    if (i < 160) REQUIRE(write_file(dir.at(entries[i].name()), png));
+    if (i < 240) REQUIRE(write_file(dir.at(entries[i].name()), png));
   }
   f.m.settings.view = files::ViewMode::Grid;
   g_ui_model = &f.m;
@@ -5554,7 +5554,7 @@ TEST(files_ui_rows_recycle_between_folders_and_files) {
     for (u32 i = 0; i < 100; i++) s.wheel(list, {0, -3});
     u64 n = heap_alloc_count() - allocs;
     u32 deep_elements = s.ui.memory().elements;
-    EXPECT(row_element(list, "a149") == nullptr && row_element(list, "item0") != nullptr);
+    EXPECT(row_element(list, "a149") == nullptr && row_element(list, "item") != nullptr);
     allocs = heap_alloc_count();
     for (u32 i = 0; i < 100; i++) s.wheel(list, {0, 3});
     n += heap_alloc_count() - allocs;
@@ -7345,7 +7345,7 @@ TEST(files_ui_tab_strip_overflow_and_menu) {
     return r.x0 >= sb.x0 - 0.5f && r.x1 <= sb.x1 + 0.5f;
   };
   // At their minimum width, the strip scrolled to the active (last) tab, the first out of view.
-  for (Element* t : tabs) EXPECT_NEAR(s.box(t).w(), 112, 0.5);
+  for (Element* t : tabs) EXPECT_NEAR(s.box(t).w(), 96, 0.5);
   EXPECT(shown(tabs[19]));
   EXPECT(!shown(tabs[0]));
   EXPECT(strip->scroll().x > 0);
@@ -8781,6 +8781,109 @@ TEST(files_titlebar_theme_button) {
   REQUIRE(dialog());
   s.key(platform::Key::Escape);
   EXPECT(!dialog());
+  s.ui.unmount();
+}
+
+// Legacy settings files with untouched sidebar=232 migrate to the compact default (188 px), while
+// explicitly resized widths (including an explicit 232 px marked sidebar_custom=1) are preserved.
+TEST(files_settings_sidebar_migration) {
+  loop_init();
+  ArenaScope scope(scratch());
+  TempDir d("files-sidebar-migrate");
+  Str path = d.at("settings.txt");
+
+  REQUIRE(write_file(path, "sidebar=232\n"));
+  files::SavedState legacy;
+  REQUIRE(files::settings_load(path, &legacy));
+  EXPECT_EQ(legacy.settings.sidebar, files::kDefaultSidebar);
+  EXPECT(!legacy.settings.sidebar_custom);
+
+  REQUIRE(write_file(path, "sidebar=300\n"));
+  files::SavedState resized;
+  REQUIRE(files::settings_load(path, &resized));
+  EXPECT_EQ(resized.settings.sidebar, 300.0f);
+  EXPECT(resized.settings.sidebar_custom);
+
+  REQUIRE(write_file(path, "sidebar=232\nsidebar_custom=1\n"));
+  files::SavedState explicit_legacy;
+  REQUIRE(files::settings_load(path, &explicit_legacy));
+  EXPECT_EQ(explicit_legacy.settings.sidebar, 232.0f);
+  EXPECT(explicit_legacy.settings.sidebar_custom);
+
+  Fixture f;
+  files::set_sidebar_width(&f.m, files::kLegacyDefaultSidebar);
+  EXPECT_EQ(f.m.settings.sidebar, 232.0f);
+  EXPECT(f.m.settings.sidebar_custom);
+  files::SavedState round_trip;
+  round_trip.settings = f.m.settings;
+  REQUIRE(files::settings_save(path, round_trip));
+  files::SavedState loaded;
+  REQUIRE(files::settings_load(path, &loaded));
+  EXPECT_EQ(loaded.settings.sidebar, 232.0f);
+  EXPECT(loaded.settings.sidebar_custom);
+}
+
+// Compact UI scale (#2): list rows (24 px), toolbar buttons (28 px), sidebar width (188 px) and
+// row height (24 px), compact tab strip (32 px bar, 26 px tabs), and + button vertical center
+// aligned with the active tab center within <= 0.5 logical px in custom and system title bars.
+TEST(files_compact_ui_and_new_tab_alignment) {
+  Fixture f;
+  ArenaScope scope(scratch());
+  TempDir d("files-ui-compact");
+  const char* names[] = {"Docs/", "a.txt", "b.txt"};
+  make_files(d, names, IW_COUNT(names));
+  auto& place = f.m.places.emplace();
+  place.kind = fs::PlaceKind::Documents;
+  place.name.append("Documents");
+  place.path.append(d.at("Docs"));
+  f.m.settings.view = files::ViewMode::List;
+  files::tab_open(&f.m, d.str());
+  REQUIRE(f.wait_listed());
+  g_ui_model = &f.m;
+  ui::testing::Screen s(ui::testing::ScreenOptions{.viewport = {1100, 700}});
+  s.on_error = [](const char* msg) { test::fail(__FILE__, __LINE__, "%s", msg); };
+  g_ui_rt = &s.rt;
+  s.window_frame({.title_bar = platform::TitleBar::Custom, .active = true});
+  s.mount(FilesPage);
+  s.act();
+  using ui::testing::Role;
+
+  EXPECT_EQ(f.m.row_h, 24.0f);
+  Array<Element*> rows = s.get_all_by_role(Role::Row);
+  REQUIRE(rows.len >= 2);  // header + data rows
+  EXPECT_NEAR(s.box(rows[1]).h(), 24.0f, 0.5f);
+
+  Element* toolbar = s.get_by_role(Role::Toolbar);
+  Element* back = s.get_by_role(Role::Button, "Back");
+  REQUIRE(toolbar && back);
+  EXPECT_NEAR(s.box(toolbar).h(), 28.0f, 0.5f);
+  EXPECT_NEAR(s.box(back).h(), 28.0f, 0.5f);
+  EXPECT_NEAR(s.box(back).w(), 28.0f, 0.5f);
+
+  Element* sidebar = s.get_by_role(Role::Complementary, "Sidebar");
+  Element* docs = s.within(sidebar).get_by_role(Role::Button, "Documents");
+  REQUIRE(sidebar && docs);
+  EXPECT_NEAR(s.box(sidebar).w(), 188.0f, 0.5f);
+  EXPECT_NEAR(s.box(docs).h(), 24.0f, 0.5f);
+
+  auto check_tabs = [&] {
+    Element* tab = s.get_by_role(Role::Tab);
+    Element* add = s.get_by_role(Role::Button, "New tab");
+    Element* bar = nullptr;
+    for (Element* p = add; p; p = p->parent)
+      if (const Attr* a = find_attr(p, "data-slot"); a && a->value == "titlebar") {
+        bar = p;
+        break;
+      }
+    REQUIRE(tab && add && bar);
+    EXPECT_NEAR(s.box(bar).h(), 32.0f, 0.5f);
+    EXPECT_NEAR(s.box(tab).h(), 26.0f, 0.5f);
+    EXPECT_NEAR(center_of(s, add).y, center_of(s, tab).y, 0.5f);
+    EXPECT(s.box(add).y1 <= s.box(bar).y1 - 1.0f + 0.5f);
+  };
+  check_tabs();
+  s.window_frame({.title_bar = platform::TitleBar::System, .active = true});
+  check_tabs();
   s.ui.unmount();
 }
 
