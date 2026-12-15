@@ -18,7 +18,6 @@
 
 namespace files {
 
-constexpr f32 kRowH = 24;  // Model::row_h
 // Merged into the table component's row, cell and header classes.
 constexpr Str kRowClasses =
     "rounded-none border-0 text-xs transition-none cursor-default select-none hover:bg-accent/50 "
@@ -29,9 +28,14 @@ constexpr Str kHeadClasses = "h-7 text-xs font-semibold text-muted-foreground ho
 constexpr Str kNameCell = "flex items-center gap-1.5 py-0 text-xs";
 constexpr Str kInfoCell = "flex items-center py-0 text-xs text-muted-foreground tabular-nums";
 constexpr Str kSizeCell = "flex items-center justify-end py-0 text-xs text-muted-foreground tabular-nums";
-constexpr Str kCellText = "min-w-0 truncate";
+// Cell texts clip across only and are trimmed to their capitals, so the cells' items-center centers
+// the capitals in the row, not the line box.
+constexpr Str kCellText = "min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap text-box-trim-both text-box-edge-cap";
 constexpr Str kCutIcon = "opacity-50";
-constexpr Str kDropText = "min-w-0 truncate rounded-none bg-primary-text/15 ring-1 ring-primary-text/60";  // a folder a drag hovers
+// A folder a drag hovers: the highlight spans the capitals and 5 px above and below.
+constexpr Str kDropText =
+    "min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap text-box-trim-both text-box-edge-cap py-[5px] rounded-none "
+    "bg-primary-text/15 ring-1 ring-primary-text/60";
 constexpr u32 kRowStateCut = kRowStateApp, kRowStateDrop = kRowStateApp << 1;
 constexpr f32 kDragSlop = 4;  // px a press moves before it drags
 
@@ -69,8 +73,9 @@ inline Node* RenameField(Ui& ui, const RenameProps& p) {
     if (rt) text_field_select(&rt->text_input, el, 0, (u32)stem);
   });
   (void)p;
+  // cursor-text: the row or tile around it has cursor-default, which an input inherits.
   return ui.el(Tag::Input,
-               "h-[20px] w-full min-w-0 rounded-none border border-ring bg-background px-1 text-xs outline-none "
+               "h-[20px] w-full min-w-0 cursor-text rounded-none border border-ring bg-background px-1 text-xs outline-none "
                "selection:bg-primary selection:text-primary-foreground")
       ->attr("type", "text")
       ->aria("label", "New name")

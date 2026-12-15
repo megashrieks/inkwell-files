@@ -211,14 +211,14 @@ inline Node* ContextMenu(Ui& ui) {
   return ov::Portal(
       ui, {.slot = "context-menu-portal"},
       ov::layer_scope(ui, layer,
-                      ui.c(ov::AnchoredContent,
-                           ov::AnchoredProps{.virtual_anchor = true,
+                      ov::AnchoredContent(ui,
+                                          {.virtual_anchor = true,
                                            .anchor_rect = {at.x, at.y, at.x, at.y},
                                            .side = SideRight,
                                            .align = ov::AnchoredAlign::Start,
                                            .side_offset = 2,
                                            .name = "context-menu"},
-                           menu)));
+                                          menu)));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -259,13 +259,13 @@ inline Node* DeleteDialog(Ui& ui) {
           ->aria("describedby", description)
           ->data("slot", "alert-dialog-content")
           ->test_id("delete-dialog");
-  return ui.c(ov::Modal,
-              ov::ModalProps{.backdrop = kDialogOverlay,
-                             .backdrop_slot = "alert-dialog-overlay",
-                             .portal = {.slot = "alert-dialog-portal"},
-                             .layer = {.on_pointer_down_outside = keep_for_side_buttons, .on_dismiss = cancel},
-                             .focus = {.initial_focus = confirm}},
-              box);
+  return ov::Modal(ui,
+                   {.backdrop = kDialogOverlay,
+                    .backdrop_slot = "alert-dialog-overlay",
+                    .portal = {.slot = "alert-dialog-portal"},
+                    .layer = {.on_pointer_down_outside = keep_for_side_buttons, .on_dismiss = cancel},
+                    .focus = {.initial_focus = confirm}},
+                   box);
 }
 
 inline Node* PropertyRow(Ui& ui, Str label, Str value) {
@@ -316,12 +316,12 @@ inline Node* PropertiesDialog(Ui& ui) {
                   ->aria("labelledby", title)
                   ->data("slot", "dialog-content")
                   ->test_id("properties-dialog");
-  return ui.c(ov::Modal,
-              ov::ModalProps{.backdrop = kDialogOverlay,
-                             .backdrop_slot = "dialog-overlay",
-                             .portal = {.slot = "dialog-portal"},
-                             .layer = {.on_pointer_down_outside = keep_for_side_buttons, .on_dismiss = close}},
-              box);
+  return ov::Modal(ui,
+                   {.backdrop = kDialogOverlay,
+                    .backdrop_slot = "dialog-overlay",
+                    .portal = {.slot = "dialog-portal"},
+                    .layer = {.on_pointer_down_outside = keep_for_side_buttons, .on_dismiss = close}},
+                   box);
 }
 
 // The first conflict waiting for an answer: the existing item and the one coming, and what to do.
@@ -370,7 +370,7 @@ inline Node* ConflictDialog(Ui& ui) {
              ui.div("grid grid-cols-2 gap-3", side("From", c.source_entry, c.source.str()),
                     side("Already in", c.target_entry, c.target.str())),
              ui.el(Tag::Label, "flex items-center gap-2 text-sm",
-                   Checkbox(ui, {.checked = apply_all, .label = "Do this for all conflicts", .on_change = [all](bool on) { all.set(on); }}),
+                   Checkbox(ui, {.checked = apply_all, .label = "Do this for all conflicts", .on_checked_change = [all](bool on) { all.set(on); }}),
                    "Do this for all conflicts"),
              ui.div(kDialogFooter,
                     Button(ui, {.variant = ButtonVariant::Ghost, .on_click = [answer] { answer(R::Cancel); }}, "Cancel")
@@ -382,18 +382,18 @@ inline Node* ConflictDialog(Ui& ui) {
                     Button(ui, {.on_click = [answer] { answer(R::Replace); }}, "Replace")->test_id("conflict-replace")));
   box->role("alertdialog")->aria("labelledby", title)->test_id("conflict-dialog");
   (void)more;
-  return ui.c(ov::Modal,
-              ov::ModalProps{.backdrop = kDialogOverlay,
-                             .backdrop_slot = "alert-dialog-overlay",
-                             .portal = {.slot = "alert-dialog-portal"},
-                             .layer = {.on_pointer_down_outside = keep_open,
-                                       .on_focus_outside = keep_open,
-                                       .on_interact_outside = keep_open,
-                                       .on_dismiss = [m, all] {
-                                         all.set(false);
-                                         resolve_conflict(m, fs::Resolution::Cancel, false);
-                                       }}},
-              box);
+  return ov::Modal(ui,
+                   {.backdrop = kDialogOverlay,
+                    .backdrop_slot = "alert-dialog-overlay",
+                    .portal = {.slot = "alert-dialog-portal"},
+                    .layer = {.on_pointer_down_outside = keep_open,
+                              .on_focus_outside = keep_open,
+                              .on_interact_outside = keep_open,
+                              .on_dismiss = [m, all] {
+                                all.set(false);
+                                resolve_conflict(m, fs::Resolution::Cancel, false);
+                              }}},
+                   box);
 }
 
 // The theme dialog (the palette's Change theme): the theme picker, which previews the highlighted
@@ -423,12 +423,12 @@ inline Node* ThemeDialog(Ui& ui) {
                   ->aria("labelledby", title)
                   ->data("slot", "dialog-content")
                   ->test_id("theme-dialog");
-  return ui.c(ov::Modal,
-              ov::ModalProps{.backdrop = kDialogOverlay,
-                             .backdrop_slot = "dialog-overlay",
-                             .portal = {.slot = "dialog-portal"},
-                             .layer = {.on_pointer_down_outside = keep_for_side_buttons, .on_dismiss = close}},
-              box);
+  return ov::Modal(ui,
+                   {.backdrop = kDialogOverlay,
+                    .backdrop_slot = "dialog-overlay",
+                    .portal = {.slot = "dialog-portal"},
+                    .layer = {.on_pointer_down_outside = keep_for_side_buttons, .on_dismiss = close}},
+                   box);
 }
 
 inline Node* Dialogs(Ui& ui) {

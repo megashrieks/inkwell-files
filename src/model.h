@@ -98,6 +98,8 @@ enum class Column : u8 { Name, Modified, Type, Size, Count };
 constexpr f32 kColumnMin[(u32)Column::Count] = {120, 60, 60, 50};
 constexpr f32 kColumnMax = 1200;
 inline f32 column_width(Column c, f32 w) { return clamp(w, kColumnMin[(u32)c], kColumnMax); }
+// The details view's row height (logical px; Model::row_h).
+constexpr f32 kRowH = 24;
 
 // How the folder shows: cards grouped by recency or kind, or the details list.
 enum class ViewMode : u8 { List, Grid };
@@ -459,7 +461,7 @@ struct Model {
   Slice<const fs::Entry* const> fixture_folders;
 
   // The list's geometry, from the UI: rows are row_h tall in a viewport list_h tall.
-  f32 row_h = 24;
+  f32 row_h = kRowH;
   f32 list_h = 600;
   // Bumped by notify: the rows the list shows (rows, sorting, settings, the tab) and their marks
   // (selection, cursor, cut). The list's row versions: it renders rows again only when they change.

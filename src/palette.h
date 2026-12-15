@@ -654,20 +654,20 @@ inline Node* PaletteDialog(Ui& ui, const PaletteProps& p) {
                   ->on(EventType::FocusOut, paste.on_event)
                   ->on(EventType::FocusIn, paste.on_event)
                   ->on(EventType::KeyDown, paste.on_event);
-  return ui.c(ov::Modal,
-              ov::ModalProps{.backdrop = "fixed inset-0 z-50 bg-black/40",
-                             .backdrop_slot = "command-palette-overlay",
-                             .portal = {.slot = "command-palette-portal"},
-                             .layer = {.on_escape_key_down =
-                                           [](Event& e) {
-                                             TextField* field = e.target ? e.target->text_field() : nullptr;
-                                             if (field && field->ime.active) e.prevent_default();
-                                           },
-                                       .on_pointer_down_outside = keep_for_side_buttons,
-                                       .on_dismiss = [open = p.open] {
-                                         if (open.alive()) open.set(false);
-                                       }}},
-              box);
+  return ov::Modal(ui,
+                   {.backdrop = "fixed inset-0 z-50 bg-black/40",
+                    .backdrop_slot = "command-palette-overlay",
+                    .portal = {.slot = "command-palette-portal"},
+                    .layer = {.on_escape_key_down =
+                                  [](Event& e) {
+                                    TextField* field = e.target ? e.target->text_field() : nullptr;
+                                    if (field && field->ime.active) e.prevent_default();
+                                  },
+                              .on_pointer_down_outside = keep_for_side_buttons,
+                              .on_dismiss = [open = p.open] {
+                                if (open.alive()) open.set(false);
+                              }}},
+                   box);
 }
 
 // Why a chosen option did not run: what it acts on changed before it could (palette_scope).

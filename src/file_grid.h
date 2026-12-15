@@ -202,6 +202,9 @@ constexpr Str kTile =
     "bg-card p-2.5 text-card-foreground select-none transition-colors hover:border-primary-text/50 "
     "data-[state=selected]:border-primary-text data-[state=selected]:bg-primary-text/10 data-[cursor]:ring-1 "
     "data-[cursor]:ring-ring data-[drop]:border-primary-text data-[drop]:ring-1 data-[drop]:ring-primary-text";
+// An empty place in a line's last columns: the tile's horizontal border and padding, as flex-1 with
+// basis 0 shares out the space after them, so that the tiles beside it are as wide as the others.
+constexpr Str kTileFiller = "min-w-0 flex-1 basis-0 border-x border-transparent px-2.5";
 constexpr Str kTileIcon = "flex size-7 shrink-0 items-center justify-center rounded-none [&_svg]:size-3.5";
 constexpr Str kPill =
     "inline-flex h-4 shrink-0 items-center rounded-none border border-border px-1 text-[10px] leading-none font-medium";
@@ -284,7 +287,7 @@ inline Node* grid_line(Ui& ui, const GridLayout& l, u32 line) {
   Node** kids = ui.alloc<Node*>(l.cols);
   u32 k = 0;
   for (u32 r = from; r < to; r++) kids[k++] = grid_tile(ui, l, v, r);
-  while (k < l.cols) kids[k++] = ui.div("min-w-0 flex-1 basis-0");
+  while (k < l.cols) kids[k++] = ui.div(kTileFiller);
   return ui.div("flex gap-2 px-4 pb-2", Slice<Node*>(kids, k))->role("presentation");
 }
 
