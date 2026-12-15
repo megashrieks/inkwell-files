@@ -6698,7 +6698,8 @@ TEST(files_ui_column_widths_agree) {
   files::tab_open(&f.m, d.str());
   REQUIRE(f.wait_listed());
   g_ui_model = &f.m;
-  ui::testing::Screen s(ui::testing::ScreenOptions{.viewport = {1100, 700}});
+  // Wide enough for Type to reach kColumnMax inside the list's visible right edge.
+  ui::testing::Screen s(ui::testing::ScreenOptions{.viewport = {3000, 700}});
   s.on_error = [](const char* msg) { test::fail(__FILE__, __LINE__, "%s", msg); };
   g_ui_rt = &s.rt;
   s.mount(FilesPage);
@@ -10602,6 +10603,318 @@ TEST(files_ui_screenshots) {
   REQUIRE(f.wait_listed());
   s.resize({560, 600});
   EXPECT(shot_save(s, dir, "compact-light.png"));
+  s.ui.unmount();
+}
+
+// The center of the capitals of a text element's first line (baseline below content box top minus
+// half the capital height): window y, logical px.
+static f32 cap_center_y(ui::testing::Screen& s, Element* text) {
+  auto* t = text ? s.rt.text_of(text) : nullptr;
+  auto* font = t && t->faces.len ? t->faces[0].font : nullptr;
+  if (!t || !t->lines.len || !font || font->cap_height <= 0) {
+    test::fail(__FILE__, __LINE__, "cap_center_y: no laid-out text with a capital height");
+    return 0;
+  }
+  f32 cap = t->params.size * font->cap_height / font->upem;
+  const auto& l = text->style->layout;
+  return s.box(text).y0 + l.border[SideTop] + resolve(l.padding[SideTop], 0) + t->lines[0].baseline - cap * 0.5f;
+}
+
+// The text elements in el with non-empty text, in tree order (at most cap).
+static u32 texts_in(Element* el, Element** out, u32 n, u32 cap) {
+  for (Element* c = el->first; c; c = c->next) {
+    if (c->tag == Tag::Text && !c->text.empty() && n < cap) out[n++] = c;
+    n = texts_in(c, out, n, cap);
+  }
+  return n;
+}
+
+// Elements in el (including el) whose computed cursor differs from want.
+static u32 cursor_misses(const Element* el, platform::Cursor want, const Element** first, u32* seen) {
+  ++*seen;
+  u32 n = cursor_for(el) != want;
+  if (n && !*first) *first = el;
+  for (const Element* c = el->first; c; c = c->next) n += cursor_misses(c, want, first, seen);
+  return n;
+}
+
+// Breadcrumb sibling folder chevron centers on the folder name's capitals within 0.5 device px
+// at both 100% and 150% scale.
+TEST(files_ui_breadcrumb_chevron_centers_on_the_name) {
+  using ui::testing::Role;
+  Fixture f;
+  ArenaScope scope(scratch());
+  TempDir d("files-ui-chevron");
+  const char* names[] = {"Projects/", "Projects/Notes.txt"};
+  make_files(d, names, IW_COUNT(names));
+  files::tab_open(&f.m, d.at("Projects"));
+  REQUIRE(f.wait_listed());
+  g_ui_model = &f.m;
+  const f32 scales[] = {1.0f, 1.5f};
+  for (f32 scale : scales) {
+    ui::testing::Screen s(ui::testing::ScreenOptions{.viewport = {1100, 700}, .scale = scale});
+    s.on_error = [](const char* msg) { test::fail(__FILE__, __LINE__, "%s", msg); };
+    g_ui_rt = &s.rt;
+    s.mount(FilesPage);
+    Element* name = s.get_by_role(Role::Button, "Projects");
+    Element* chevron = s.get_by_role(Role::Button, "Switch folder beside Projects");
+    REQUIRE(name && chevron);
+    Element* text = name->first;
+    REQUIRE(text && text->tag == Tag::Text);
+    f32 off = ((s.box(chevron).y0 + s.box(chevron).y1) * 0.5f - cap_center_y(s, text)) * scale;
+    EXPECTF(fabsf(off) <= 0.5f, "at %g: chevron center %+.2f device px from capitals center", (f64)scale, (f64)off);
+    s.ui.unmount();
+  }
+}
+
+// Non-editable path bar chrome shows the arrow cursor across every element; editable inputs
+// (address bar, filter box, inline rename box) show the I-beam cursor.
+TEST(files_ui_path_bar_shows_the_arrow) {
+  using platform::Cursor;
+  using ui::testing::Role;
+  Fixture f;
+  ArenaScope scope(scratch());
+  TempDir d("files-ui-path-cursor");
+  const char* names[] = {"a/", "a/b/", "a/b/c/", "a/b/c/d/", "a/b/c/d/Notes.txt"};
+  make_files(d, names, IW_COUNT(names));
+  auto& place = f.m.places.emplace();
+  place.kind = fs::PlaceKind::Home;
+  place.name.append("Fixtures");
+  place.path.append(d.str());
+  files::tab_open(&f.m, d.at("a/b/c/d"));
+  REQUIRE(f.wait_listed());
+  g_ui_model = &f.m;
+  ui::testing::Screen s(ui::testing::ScreenOptions{.viewport = {1100, 700}});
+  s.on_error = [](const char* msg) { test::fail(__FILE__, __LINE__, "%s", msg); };
+  g_ui_rt = &s.rt;
+  s.mount(FilesPage);
+  Element* bar = s.get_by_test_id("path-bar");
+  REQUIRE(bar && bar->last);
+  const Element* first = nullptr;
+  u32 seen = 0, misses = cursor_misses(bar, Cursor::Arrow, &first, &seen);
+  EXPECTF(misses == 0, "%u of %u path-bar elements show cursor %d instead of Arrow (%d), first='%s'", misses, seen,
+          first ? (int)cursor_for(first) : -1, (int)Cursor::Arrow,
+          first ? ui::testing::text_content(first).c_str() : "");
+  auto hover = [&](Element* el, Cursor want, const char* what) {
+    REQUIRE(el);
+    s.pointer_move(center_of(s, el));
+    EXPECTF(s.rt.cursor == want, "over %s: cursor %d, expected %d", what, (int)s.rt.cursor, (int)want);
+  };
+  auto in_bar = s.within(bar);
+  hover(in_bar.get_by_role(Role::Button, "Fixtures")->first, Cursor::Arrow, "place name");
+  hover(in_bar.get_by_role(Role::Button, "Show the full path"), Cursor::Arrow, "ellipsis");
+  hover(in_bar.get_by_role(Role::Button, "d")->first, Cursor::Arrow, "folder name");
+  hover(in_bar.get_by_role(Role::Button, "Switch folder beside d"), Cursor::Arrow, "folder chevron");
+  hover(s.get_by_test_id("bookmark-toggle"), Cursor::Arrow, "bookmark toggle");
+  hover(in_bar.get_by_role(Role::Button, "Folder actions"), Cursor::Arrow, "folder actions");
+  hover(bar->last, Cursor::Arrow, "empty path area");
+  s.click(bar->last);
+  hover(s.get_by_test_id("address-input"), Cursor::IBeam, "address input");
+  files::address_cancel(&f.m);
+  s.act();
+  hover(s.get_by_test_id("filter"), Cursor::IBeam, "filter input");
+  files::click_row(&f.m, f.row_of("Notes.txt"), 0);
+  files::rename_start(&f.m);
+  s.act();
+  hover(s.get_by_test_id("rename-input"), Cursor::IBeam, "rename input");
+  s.ui.unmount();
+}
+
+// Grid tiles on short lines filled by kTileFiller share the exact same width and height as full
+// lines across 2-column and 3-column layouts.
+TEST(files_ui_grid_tiles_share_one_size) {
+  using ui::testing::Role;
+  Fixture f;
+  ArenaScope scope(scratch());
+  TempDir d("files-ui-tiles");
+  const char* names[] = {"Projects/", "Notes.txt", "Readme.md"};
+  make_files(d, names, IW_COUNT(names));
+  f.m.settings.view = files::ViewMode::Grid;
+  files::tab_open(&f.m, d.str());
+  REQUIRE(f.wait_listed());
+  g_ui_model = &f.m;
+  const f32 widths[] = {850, 1100};
+  for (f32 width : widths) {
+    ui::testing::Screen s(ui::testing::ScreenOptions{.viewport = {width, 700}});
+    s.on_error = [](const char* msg) { test::fail(__FILE__, __LINE__, "%s", msg); };
+    g_ui_rt = &s.rt;
+    s.mount(FilesPage);
+    Element* tiles[] = {s.get_by_role(Role::Option, "Projects"), s.get_by_role(Role::Option, "Notes.txt"),
+                        s.get_by_role(Role::Option, "Readme.md")};
+    REQUIRE(tiles[0] && tiles[1] && tiles[2]);
+    Rect p = s.box(tiles[0]), n = s.box(tiles[1]), r = s.box(tiles[2]);
+    REQUIRE(p.y1 <= n.y0 && n.y0 == r.y0);
+    EXPECTF(fabsf(p.w() - n.w()) <= 0.01f && fabsf(r.w() - n.w()) <= 0.01f && p.h() == n.h() && r.h() == n.h(),
+            "in %g px window: Projects %gx%g, Notes.txt %gx%g, Readme.md %gx%g", (f64)width, (f64)p.w(), (f64)p.h(),
+            (f64)n.w(), (f64)n.h(), (f64)r.w(), (f64)r.h());
+    s.ui.unmount();
+  }
+}
+
+// Cap-trimmed list row texts (and drop-over folder highlight) and tab titles center their capitals
+// within 0.5 device px at 100% and 150%, while keeping compact 24 px rows and 176x26 px tabs.
+TEST(files_ui_row_and_tab_texts_center_their_capitals) {
+  using ui::testing::Role;
+  Fixture f;
+  ArenaScope scope(scratch());
+  TempDir d("files-ui-caps");
+  const char* names[] = {"Projects/", "Notes.txt", "Quarterly reports and invoices 2026 final/"};
+  make_files(d, names, IW_COUNT(names));
+  files::tab_open(&f.m, d.str());
+  files::tab_open(&f.m, d.at("Quarterly reports and invoices 2026 final"));
+  REQUIRE(wait_for([&] {
+    for (files::Tab* t : f.m.tabs)
+      if (!t->view || t->pending) return false;
+    return true;
+  }));
+  files::tab_activate(&f.m, 0);
+  REQUIRE(f.wait_listed());
+  g_ui_model = &f.m;
+  const f32 scales[] = {1.0f, 1.5f};
+  for (f32 scale : scales) {
+    ui::testing::Screen s(ui::testing::ScreenOptions{.viewport = {1100, 700}, .scale = scale});
+    s.on_error = [](const char* msg) { test::fail(__FILE__, __LINE__, "%s", msg); };
+    g_ui_rt = &s.rt;
+    s.window_frame({.title_bar = platform::TitleBar::Custom, .active = true});
+    s.mount(FilesPage);
+
+    // List rows: Name, Modified, Type, Size capitals centered in 24 px rows.
+    Element* grid = s.get_by_role(Role::Grid, "Files");
+    REQUIRE(grid);
+    auto check_row = [&](Str name, u32 want) {
+      Element* row = row_element(grid, name);
+      REQUIRE(row);
+      Rect r = s.box(row);
+      EXPECT_EQ(r.h(), files::kRowH);
+      Element* texts[8];
+      u32 n = texts_in(row, texts, 0, IW_COUNT(texts));
+      EXPECTF(n == want, "at %g: %u texts in row %.*s", (f64)scale, n, (int)name.len(), name.ptr);
+      for (u32 i = 0; i < n; i++) {
+        f32 off = (cap_center_y(s, texts[i]) - (r.y0 + r.y1) * 0.5f) * scale;
+        EXPECTF(fabsf(off) <= 0.5f, "at %g: capitals of '%.*s' %+.2f device px from row center", (f64)scale,
+                (int)texts[i]->text.len(), texts[i]->text.ptr, (f64)off);
+      }
+    };
+    check_row("Notes.txt", 4);
+    check_row("Projects", 3);
+    REQUIRE(files::drop_over(&f.m, f.row_of("Projects"), platform::DropCopy, 0));
+    s.act();
+    check_row("Projects", 3);
+    Element* drop = row_element(grid, "Projects");
+    Element* drop_texts[1];
+    REQUIRE(drop && texts_in(drop, drop_texts, 0, 1) == 1 && drop_texts[0]->text == "Projects");
+    auto* dt = s.rt.text_of(drop_texts[0]);
+    auto* df = dt && dt->faces.len ? dt->faces[0].font : nullptr;
+    REQUIRE(df && df->cap_height > 0);
+    f32 cap = roundf((f32)df->cap_height * dt->params.size * scale / (f32)df->upem) / scale;
+    Rect hl = s.box(drop_texts[0]), row = s.box(drop);
+    f32 drop_off = ((hl.y0 + hl.y1) - (row.y0 + row.y1)) * 0.5f * scale;
+    EXPECTF(fabsf(hl.h() - (cap + 10)) < 0.01f && fabsf(drop_off) <= 0.5f,
+            "at %g: drop highlight %g px tall (cap %g), center %+.2f device px from row", (f64)scale, (f64)hl.h(),
+            (f64)cap, (f64)drop_off);
+    files::drop_leave(&f.m);
+    s.act();
+
+    // Compact tabs (176x26 px): capitals centered at rest and while dragged, long title ellipsized.
+    auto check_tab = [&](Element* tab, const char* state) {
+      Element* icon = tab->first;
+      Element* title = icon ? icon->next : nullptr;
+      REQUIRE(icon && icon->tag == Tag::Icon && title && title->tag == Tag::Text);
+      Rect r = s.box(tab);
+      EXPECT_EQ(r.h(), 26.0f);
+      f32 off = (cap_center_y(s, title) - (r.y0 + r.y1) * 0.5f) * scale;
+      EXPECTF(fabsf(off) <= 0.5f, "at %g, %s: tab '%.*s' capitals %+.2f device px from tab center", (f64)scale, state,
+              (int)title->text.len(), title->text.ptr, (f64)off);
+    };
+    Array<Element*> tabs = s.get_all_by_role(Role::Tab);
+    REQUIRE_EQ(tabs.len, 2u);
+    for (Element* tab : tabs) check_tab(tab, "at rest");
+    Element* long_title = tabs[1]->first ? tabs[1]->first->next : nullptr;
+    REQUIRE(long_title && long_title->tag == Tag::Text);
+    auto* lt = s.rt.text_of(long_title);
+    REQUIRE(lt && lt->lines.len == 1);
+    EXPECTF(lt->lines[0].ellipsis_at != 0xFFFFFFFF && s.box(tabs[1]).w() == 176.0f,
+            "at %g: long tab title %s ellipsis in %g px tab", (f64)scale,
+            lt->lines[0].ellipsis_at != 0xFFFFFFFF ? "has" : "missing", (f64)s.box(tabs[1]).w());
+    Element* add = s.get_by_role(Role::Button, "New tab");
+    REQUIRE(add);
+    Rect tab_r = s.box(tabs[0]), add_r = s.box(add);
+    f32 add_off = ((add_r.y0 + add_r.y1) - (tab_r.y0 + tab_r.y1)) * 0.5f * scale;
+    EXPECTF(fabsf(add_off) <= 0.5f, "at %g: New tab button %+.2f device px from tab center", (f64)scale,
+            (f64)add_off);
+
+    V2 at = center_of(s, tabs[0]);
+    s.pointer_down(at);
+    s.pointer_move({at.x + 30, at.y});
+    s.pointer_move({at.x + 40, at.y});
+    Element* dragged = nullptr;
+    for (Element* tab : s.get_all_by_role(Role::Tab))
+      if (tab->style->z_index == 10) dragged = tab;
+    REQUIRE(dragged);
+    check_tab(dragged, "dragged");
+    s.key(platform::Key::Escape);
+    s.pointer_up({at.x + 40, at.y});
+    s.ui.unmount();
+  }
+}
+
+// Column resize stops the dragged edge at the list's visible right edge by borrowing width from the
+// filling Name column down to Name's minimum, and PointerCancel restores the starting widths without
+// saving changes to settings.
+TEST(files_ui_column_resize_clamps_and_cancels) {
+  using ui::testing::Role;
+  Fixture f;
+  ArenaScope scope(scratch());
+  TempDir d("files-ui-col-clamp");
+  const char* names[] = {"a.txt", "b.txt"};
+  make_files(d, names, IW_COUNT(names));
+  files::tab_open(&f.m, d.str());
+  REQUIRE(f.wait_listed());
+  g_ui_model = &f.m;
+  ui::testing::Screen s(ui::testing::ScreenOptions{.viewport = {1100, 700}});
+  s.on_error = [](const char* msg) { test::fail(__FILE__, __LINE__, "%s", msg); };
+  g_ui_rt = &s.rt;
+  s.mount(FilesPage);
+  s.act();
+  Element* list = file_list(s);
+  Array<Element*> heads = s.get_all_by_role(Role::ColumnHeader);
+  REQUIRE(list && heads.len == 4);
+  f32 name_start = s.box(heads[0]).w();
+  f32 size_start = s.box(heads[3]).w();
+  f32 saved_name = f.m.settings.widths[(u32)files::Column::Name];
+  f32 saved_size = f.m.settings.widths[(u32)files::Column::Size];
+
+  // Cancel restores both columns and skips on_resize.
+  Element* grip = s.get_by_role(Role::Separator, "Resize Size");
+  REQUIRE(grip);
+  V2 at = center_of(s, grip);
+  s.rt.input({.kind = platform::EventKind::MouseDown, .button = platform::MouseButton::Left, .clicks = 1, .pos = at});
+  s.act();
+  s.pointer_move({at.x + 80, at.y});
+  EXPECT(s.box(heads[3]).w() > size_start);
+  EXPECT(s.box(heads[0]).w() < name_start);
+  EXPECT(s.box(heads[3]).x1 <= s.box(list).x1 + 0.5f);
+  s.rt.input({.kind = platform::EventKind::MouseCancel, .pos = {at.x + 80, at.y}});
+  s.act();
+  EXPECT_EQ(s.box(heads[3]).w(), size_start);
+  EXPECT_EQ(s.box(heads[0]).w(), name_start);
+  EXPECT_EQ(f.m.settings.widths[(u32)files::Column::Name], saved_name);
+  EXPECT_EQ(f.m.settings.widths[(u32)files::Column::Size], saved_size);
+
+  // Dragging far past the right edge borrows from Name down to kColumnMin[Name] and clamps at list right.
+  grip = s.get_by_role(Role::Separator, "Resize Size");
+  REQUIRE(grip);
+  at = center_of(s, grip);
+  s.rt.input({.kind = platform::EventKind::MouseDown, .button = platform::MouseButton::Left, .clicks = 1, .pos = at});
+  s.act();
+  s.pointer_move({at.x + 2000, at.y});
+  s.rt.input({.kind = platform::EventKind::MouseUp, .button = platform::MouseButton::Left, .pos = {at.x + 2000, at.y}});
+  s.act();
+  EXPECT(s.box(heads[3]).x1 <= s.box(list).x1 + 0.5f);
+  EXPECT_EQ(s.box(heads[0]).w(), files::kColumnMin[(u32)files::Column::Name]);
+  EXPECT(s.box(heads[3]).w() > size_start);
+  EXPECT_EQ(f.m.settings.widths[(u32)files::Column::Name], s.box(heads[0]).w());
+  EXPECT_EQ(f.m.settings.widths[(u32)files::Column::Size], s.box(heads[3]).w());
   s.ui.unmount();
 }
 

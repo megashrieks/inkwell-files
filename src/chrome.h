@@ -28,20 +28,30 @@ constexpr Str kTitleBarIconButton =
 
 constexpr f32 kTabGap = 4;  // gap-1 between the tabs
 
+// -mb-px lays the tab's last px on the bar's border and pb-px keeps the content off it, so the
+// icon and the title center between the tab's 1 px top border and the bar's border: on the tab's
+// center.
 constexpr Str kTab =
     "group/tab relative -mb-px flex h-[26px] w-44 min-w-24 shrink cursor-default items-center gap-1.5 rounded-none border "
-    "border-b-0 border-transparent px-2 text-xs text-muted-foreground outline-none select-none translate-x-(--x) "
+    "border-b-0 border-transparent px-2 pb-px text-xs text-muted-foreground outline-none select-none translate-x-(--x) "
     "transition-transform duration-150 ease-out hover:bg-background/60 focus-visible:ring-1 "
     "focus-visible:ring-ring data-[active]:border-border "
     "data-[active]:bg-background data-[active]:text-foreground";
 // While dragged: above its neighbors, following the pointer.
 constexpr Str kTabDragged =
     "group/tab relative z-10 -mb-px flex h-[26px] w-44 min-w-24 shrink cursor-default items-center gap-1.5 rounded-none border "
-    "border-b-0 border-border bg-background px-2 text-xs text-foreground shadow-sm select-none translate-x-(--x)";
+    "border-b-0 border-border bg-background px-2 pb-px text-xs text-foreground shadow-sm select-none translate-x-(--x)";
 constexpr Str kTabClose =
     "ml-auto inline-flex size-4 shrink-0 items-center justify-center rounded-none text-muted-foreground opacity-0 "
     "group-hover/tab:opacity-100 group-data-[active]/tab:opacity-100 hover:bg-primary-text/10 hover:text-primary-text "
     "[&_svg]:size-3";
+// The title clips across only and is trimmed to its capitals, so the tab's items-center centers
+// the capitals, not the full line box.
+constexpr Str kTabTitle = "min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap text-box-trim-both text-box-edge-cap";
+// The new tab button sits in a box like a tab's (on the bar's border, its content between a 1 px
+// top edge and that border), so it centers on the tabs' icons and titles while staying inside the
+// bar.
+constexpr Str kTabAddBox = "-mb-px flex h-[26px] shrink-0 items-center py-px";
 
 inline u32 tab_index_of(Model* m, u32 id) {
   for (u32 k = 0; k < m->tabs.len; k++)
@@ -125,7 +135,7 @@ inline Node* FileTab(Ui& ui, const FileTabProps& p) {
                                  })
                            : nullptr;
   Node* n = ui.div(drag.dragging ? kTabDragged : kTab, ui.icon("size-3.5 shrink-0 text-amber-400 fill-amber-400/25", icons::Folder),
-                   ui.text("truncate", p.title), close)
+                   ui.text(kTabTitle, p.title), close)
                 ->role("tab")
                 ->aria("selected", p.active ? Str("true") : Str("false"))
                 ->tab_index(p.active ? 0 : -1)
@@ -177,26 +187,26 @@ inline Node* TabBar(Ui& ui) {
                     String p(t ? tab_path(t) : Str());
                     tab_open(m, p.str());
                   });
-  Node* theme = ui.c(Tooltip, TooltipProps{},
-                     ui.c(TooltipTrigger, TooltipTriggerProps{},
-                          ui.el(Tag::Button, kTitleBarIconButton, ui.icon("", icons::Palette))
-                              ->aria("label", "Theme")
-                              ->on_click([m] { show_theme(m); })),
-                     ui.c(TooltipContent, TooltipContentProps{.side = SideBottom}, ui.el(Tag::P, "", "Theme")));
-  return ui.c(TitleBar, TitleBarProps{.classes = "h-8 items-end gap-1 bg-muted/60 ps-2"},
-              ui.div("-mb-px flex min-w-0 shrink items-end gap-1 overflow-x-auto overflow-y-hidden pb-px scrollbar-none",
-                     Slice<Node*>(tabs, m->tabs.len))
-                  ->role("tablist")
-                  ->on(EventType::Wheel,
-                       [](Event& e) {
-                         // The wheel's turn scrolls the strip sideways (a sideways one does by itself).
-                         Element* el = e.current;
-                         if (e.delta.x == 0 && scroll_to(el, {el->scroll().x + e.delta.y, el->scroll().y}))
-                           e.prevent_default();
-                       }),
-              ui.div("-mb-px flex h-[26px] shrink-0 items-center", add),
-              ui.div("h-full min-w-12 flex-1")->test_id("titlebar-gap"),
-              ui.div("flex h-full shrink-0 items-center pe-1", theme));
+  Node* theme = Tooltip(ui, {},
+                        TooltipTrigger(ui, {},
+                                       ui.el(Tag::Button, kTitleBarIconButton, ui.icon("", icons::Palette))
+                                           ->aria("label", "Theme")
+                                           ->on_click([m] { show_theme(m); })),
+                        TooltipContent(ui, {.side = SideBottom}, ui.el(Tag::P, "", "Theme")));
+  return TitleBar(ui, {.classes = "h-8 items-end gap-1 bg-muted/60 ps-2"},
+                  ui.div("-mb-px flex min-w-0 shrink items-end gap-1 overflow-x-auto overflow-y-hidden pb-px scrollbar-none",
+                         Slice<Node*>(tabs, m->tabs.len))
+                      ->role("tablist")
+                      ->on(EventType::Wheel,
+                           [](Event& e) {
+                             // The wheel's turn scrolls the strip sideways (a sideways one does by itself).
+                             Element* el = e.current;
+                             if (e.delta.x == 0 && scroll_to(el, {el->scroll().x + e.delta.y, el->scroll().y}))
+                               e.prevent_default();
+                           }),
+                  ui.div(kTabAddBox, add),
+                  ui.div("h-full min-w-12 flex-1")->test_id("titlebar-gap"),
+                  ui.div("flex h-full shrink-0 items-center pe-1", theme));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -264,7 +274,7 @@ inline Node* SiblingPopup(Ui& ui, const SiblingPopupProps& p) {
     data->current.append(fs::path_name(p.path));
   }
   auto phase = ui.use_state(Phase::Listing);
-  auto selection = use_selection(ui, false);
+  auto selection = use_selection(ui, {.multiple = false});
   auto list = use_virtual_list(ui);
   auto content = ui.use_ref<Element*>(nullptr);
   ov::Layer* layer = ov::use_dismissable_layer(ui, content, {
@@ -327,8 +337,8 @@ inline Node* SiblingPopup(Ui& ui, const SiblingPopupProps& p) {
                    ->var("--choices-h", ui.fmt("%upx", min(8u, data->folders.len) * 28))
                    ->tab_index(-1)->ref(content);
   return ov::Portal(ui, {.slot = "sibling-folders"},
-                    ov::layer_scope(ui, layer, ui.c(ov::AnchoredContent,
-                        ov::AnchoredProps{.anchor = p.trigger, .align = ov::AnchoredAlign::Start, .side_offset = 4}, body)));
+                    ov::layer_scope(ui, layer, ov::AnchoredContent(ui,
+                        {.anchor = p.trigger, .align = ov::AnchoredAlign::Start, .side_offset = 4}, body)));
 }
 
 inline Node* SiblingButton(Ui& ui, const Crumb& crumb) {
@@ -493,7 +503,11 @@ inline Node* PathBar(Ui& ui) {
                                "outline-none hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring")
                          : Str("inline-flex h-7 min-w-0 shrink items-center rounded-none px-1 text-base leading-6 "
                                "text-muted-foreground outline-none hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring");
-    Node* crumb = ui.el(Tag::Button, classes, ui.text("truncate", crumbs[i].label))
+    // Trim breadcrumb labels to their capitals and clip horizontally only, so items-center aligns
+    // each label's capitals with its sibling chevron.
+    constexpr Str kCrumbText =
+        "min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap text-box-trim-both text-box-edge-cap";
+    Node* crumb = ui.el(Tag::Button, classes, ui.text(kCrumbText, crumbs[i].label))
                       ->tab_index(-1)
                       ->on_click([m, target](Event& e) {
                         e.stop_propagation();
@@ -502,9 +516,10 @@ inline Node* PathBar(Ui& ui) {
                         focus_list(m);
                       });
     if (last) crumb->data("last", Str())->aria("current", "page");
-    kids[k++] = crumb;
     if (fs::path_parent(target).len())
-      kids[k++] = ui.c(SiblingButton, crumbs[i])->key(hash_combine(page, hash_of(target)));
+      crumb = ui.div(s == 0 ? Str("flex min-w-0 shrink-0 items-center") : Str("flex min-w-0 shrink items-center"), crumb,
+                     ui.c(SiblingButton, crumbs[i])->key(hash_combine(page, hash_of(target))));
+    kids[k++] = crumb;
   }
   if (count) {
     bool bookmarked = is_bookmarked(m, path);
@@ -539,7 +554,7 @@ inline Node* PathBar(Ui& ui) {
                       menu_open(m, {box.x0, box.y1 + 4}, false);
                     });
   }
-  return ui.div("flex h-7 min-w-0 flex-1 cursor-text items-center overflow-hidden", Slice<Node*>(kids, k),
+  return ui.div("flex h-7 min-w-0 flex-1 items-center overflow-hidden", Slice<Node*>(kids, k),
                 ui.div("h-full min-w-6 flex-1"))
       ->role("navigation")
       ->aria("label", "Path")
@@ -697,13 +712,13 @@ inline Node* SortButton(Ui& ui) {
                    ->test_id("sort-menu");
   return ui.fragment(button, ov::Portal(ui, {.slot = "sort-menu-portal"},
                                         ov::layer_scope(ui, layer,
-                                                        ui.c(ov::AnchoredContent,
-                                                             ov::AnchoredProps{.anchor = trigger,
-                                                                               .side = SideBottom,
-                                                                               .align = ov::AnchoredAlign::End,
-                                                                               .side_offset = 4,
-                                                                               .name = "context-menu"},
-                                                             menu))));
+                                                        ov::AnchoredContent(ui,
+                                                                            {.anchor = trigger,
+                                                                             .side = SideBottom,
+                                                                             .align = ov::AnchoredAlign::End,
+                                                                             .side_offset = 4,
+                                                                             .name = "context-menu"},
+                                                                            menu))));
 }
 
 // ---------------------------------------------------------------------------------------------
