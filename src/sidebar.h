@@ -1,8 +1,9 @@
 #pragma once
-// The sidebar, in sections: Pinned (the places: Home, Desktop, Documents...), Recent (the folders
-// the tab went through), Locations (drives with their used space), Tags and Folders (a tree whose folders
-// are listed each time they are expanded; the section starts collapsed). The tree shows every drive and
-// 2,000 folders below them at most: a drive with 2,500 subfolders shows 2,000, then "500 more folders".
+// The sidebar, in sections: Pinned (the places: Home, Desktop, Documents...), Bookmarks (user-pinned
+// folders), Recent (the folders the tab went through), Locations (drives with their used space),
+// and Folders (a tree whose folders are listed each time they are expanded; the section starts
+// collapsed). The tree shows every drive and 2,000 folders below them at most: a drive with 2,500
+// subfolders shows 2,000, then "500 more folders".
 #include "chrome.h"
 
 namespace files {
@@ -274,22 +275,49 @@ inline Node* FolderTree(Ui& ui) {
       ->aria("label", "Folders");
 }
 
-inline Node* TagSection(Ui& ui) {
-  Model* m = use_model(ui, ChangedEdit | ChangedNav | ChangedTabs);
-  Node** buttons = ui.alloc<Node*>(IW_COUNT(kTagNames));
+inline Node* Bookmarks(Ui& ui) {
+  Model* m = use_model(ui, ChangedBookmarks | ChangedNav | ChangedTabs);
+  if (!m->bookmarks.len) return nullptr;
   FolderView* v = active_view(m);
-  for (u32 t = 0; t < IW_COUNT(kTagNames); t++) {
-    bool active = v && v->filter_applied.str() == kTagFilters[t];
-    buttons[t] = ui.el(Tag::Button, kSideItem, kTagNames[t])
-                     ->aria("label", ui.fmt("Filter by %.*s tag", (int)kTagNames[t].len(), kTagNames[t].ptr))
-                     ->aria("pressed", active ? Str("true") : Str("false"))
-                     ->on_click([m, tag = t] {
-                       FolderView* v = active_view(m);
-                       set_filter(m, v && v->filter_applied.str() == kTagFilters[tag] ? Str() : kTagFilters[tag]);
-                     });
-    if (active) buttons[t]->data("active", Str());
-  }
-  return side_section(ui, "Tags", "Tags", ui.div("flex flex-col", Slice<Node*>(buttons, IW_COUNT(kTagNames))));
+  Str here = v ? v->path.str() : Str();
+  return side_section(
+      ui, "Bookmarks", "Bookmarks",
+      ui.map(m->bookmarks, [&](const String& bm) {
+        Str path = ui.str(bm.str());
+        Str name = fs::path_name(path);
+        Str label = name.len() ? name : path;
+        Model* mm = m;
+        Node* n = ui.el(Tag::Button, kSideItem, ui.icon("", icons::Bookmark), ui.text("truncate", label))
+                      ->tab_index(-1)
+                      ->key(path)
+                      ->attr("title", path)
+                      ->on_click([mm, path] {
+                        String target(path);
+                        navigate(mm, target.str());
+                        focus_list(mm);
+                      })
+                      ->on_pointer_up([mm, path](Event& e) {
+                        if (e.button == platform::MouseButton::Middle) tab_open(mm, String(path).str(), false);
+                      })
+                      ->on(EventType::ContextMenu,
+                           [mm, path](Event& e) {
+                             e.prevent_default();
+                             e.stop_propagation();
+                             String target(path);
+                             menu_open_bookmark(mm, e.pos, target.str());
+                           })
+                      ->on_key_down([mm, path](Event& e) {
+                        bool shift = e.mods & platform::ModShift;
+                        if (e.prevented || !(e.key == platform::Key::Menu || (e.key == platform::Key::F10 && shift)))
+                          return;
+                        e.prevent_default();
+                        Rect box = element_box(e.current, nullptr).border;
+                        String target(path);
+                        menu_open_bookmark(mm, {box.x0 + 12, box.y1}, target.str());
+                      });
+        if (same_path(path, here)) n->data("active", Str());
+        return n;
+      }));
 }
 
 inline Node* Sidebar(Ui& ui) {
@@ -297,7 +325,7 @@ inline Node* Sidebar(Ui& ui) {
   return ui.el(Tag::Aside,
                "flex w-36 shrink-0 flex-col gap-2.5 overflow-x-hidden overflow-y-auto border-r border-sidebar-border "
                "bg-sidebar px-1.5 py-2 text-sidebar-foreground sm:w-40 md:w-(--sidebar-w) md:px-2",
-               ui.c(Places), ui.c(Recent), ui.c(Drives), ui.c(TagSection), ui.c(FolderTree))
+               ui.c(Places), ui.c(Bookmarks), ui.c(Recent), ui.c(Drives), ui.c(FolderTree))
       ->var("--sidebar-w", ui.fmt("%dpx", (int)m->settings.sidebar))
       ->aria("label", "Sidebar");
 }

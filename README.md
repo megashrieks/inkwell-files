@@ -13,11 +13,11 @@ Inkwell Files: a fast native file manager built with Inkwell UI.
 - **Native GPU rendering**: Direct3D 11 on Windows, OpenGL on Linux, and Metal on macOS, with zero idle CPU usage and an immediate CPU-rasterized first frame while the GPU initializes.
 - **List and grid views**: Switch seamlessly between grouped card grids with live image thumbnails and a virtualized sortable details list.
 - **Multi-tab browsing**: Open, switch, and close tabs with full keyboard navigation and per-folder sort memory.
-- **Sidebar and folder tree**: Quick access to pinned places, mounted drives, and expandable directory trees.
+- **Sidebar and folder tree**: Quick access to pinned places, folder bookmarks, mounted drives, and expandable directory trees.
 - **Instant search and filter**: Filter large folders on the fly without blocking the UI thread; all directory listings, watchers, and file operations run asynchronously on worker threads.
 - **Command palette**: Press `Ctrl+K` for fuzzy-matched navigation, file actions, view toggles, and theme switching.
 - **200+ built-in themes**: Light, dark, and system color modes with live preview in the theme picker.
-- **Undoable file operations**: Copy, move, rename, delete, trash, drag and drop, and conflict resolution with multi-step undo and atomic tag storage.
+- **Undoable file operations**: Copy, move, rename, delete, trash, drag and drop, and conflict resolution with multi-step undo.
 - **Tiny standalone binary**: Written in C++20 with no CMake, no STL, and no third-party runtime dependencies.
 
 ## Screenshots

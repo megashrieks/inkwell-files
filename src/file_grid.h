@@ -199,7 +199,7 @@ inline u32 grid_pointer_row(VirtualListHandle list, const Event& e) {
 
 constexpr Str kTile =
     "relative flex h-[78px] min-w-0 flex-1 basis-0 cursor-default flex-col justify-between rounded-none border border-border "
-    "bg-card p-2.5 text-card-foreground select-none transition-colors hover:border-primary-text/50 data-[tagged]:py-1.5 "
+    "bg-card p-2.5 text-card-foreground select-none transition-colors hover:border-primary-text/50 "
     "data-[state=selected]:border-primary-text data-[state=selected]:bg-primary-text/10 data-[cursor]:ring-1 "
     "data-[cursor]:ring-ring data-[drop]:border-primary-text data-[drop]:ring-1 data-[drop]:ring-primary-text";
 constexpr Str kTileIcon = "flex size-7 shrink-0 items-center justify-center rounded-none [&_svg]:size-3.5";
@@ -213,36 +213,6 @@ inline Str ext_label(Ui& ui, Str ext) {
   char* s = ui.alloc<char>(n ? n : 1);
   for (usize i = 0; i < n; i++) s[i] = (ext[i] >= 'a' && ext[i] <= 'z') ? (char)(ext[i] - 32) : ext[i];
   return Str(s, n);
-}
-
-constexpr Str kTagBadge =
-    "min-w-0 truncate rounded-none border border-border px-1 text-[11px] leading-4 font-medium focus-visible:ring-1 focus-visible:ring-ring";
-constexpr Str kTagTints[] = {"bg-red-500/10 text-red-700 dark:text-red-300", "bg-sky-500/10 text-sky-700 dark:text-sky-300",
-                             "bg-teal-500/10 text-teal-700 dark:text-teal-300"};
-constexpr auto kTagBadges = class_literals::variants<kTagBadge, kTagTints>();
-
-inline Node* tag_pills(Ui& ui, Model* m, u8 mask, Node* extension, bool edit) {
-  Node** kids = ui.alloc<Node*>(IW_COUNT(kTagNames) + 1);
-  u32 n = 0;
-  if (extension) kids[n++] = extension;
-  for (u32 t = 0; t < IW_COUNT(kTagNames); t++) {
-    bool on = (mask & (1u << t)) != 0;
-    if (!edit && !on) continue;
-    Str cls = on ? kTagBadges[t] : class_literals::joined<kTagBadge, kPillMuted>;
-    Node* pill = ui.el(edit ? Tag::Button : Tag::Span, cls, kTagNames[t])->attr("title", kTagNames[t]);
-    if (edit)
-      pill->aria("pressed", on ? Str("true") : Str("false"))
-          ->aria("label", ui.fmt("Toggle %.*s tag", (int)kTagNames[t].len(), kTagNames[t].ptr))
-          ->on_click([m, tag = t] {
-            FolderView* v = active_view(m);
-            if (!v || v->selection.count != 1 || v->cursor >= v->count() || !v->selected(v->cursor)) return;
-            ArenaScope scope(scratch());
-            toggle_tag(m, fs::path_join(scratch(), v->path.str(), v->row(v->cursor)->name()), tag);
-          });
-    kids[n++] = pill;
-  }
-  return ui.div(edit ? Str("flex min-w-0 flex-1 flex-wrap items-center gap-1") : Str("flex min-w-0 items-center gap-1"),
-                Slice<Node*>(kids, n));
 }
 
 inline Node* file_art(Ui& ui, const FolderView* v, const fs::Entry* e, const KindTint& tint, bool preview, bool cut = false) {
@@ -275,7 +245,6 @@ inline Node* grid_tile(Ui& ui, const GridLayout& l, const FolderView* v, u32 r) 
   Str size = dir ? Str() : format_size(scratch(), e->size);
   Str pill_classes = ui.fmt("%.*s %.*s", (int)kPill.len(), kPill.ptr, (int)tint.text.len(), tint.text.ptr);
   Node* extension = ext.len() ? ui.el(Tag::Span, pill_classes, ext_label(ui, ext)) : nullptr;
-  u8 tags = m->tags.count() ? m->tags.get(fs::path_join(scratch(), v->path.str(), e->name())) : 0;
   Node* tile = ui.div(
       kTile,
       ui.div("flex min-w-0 items-center gap-2", ui.div(ui.fmt("%.*s %.*s", (int)kTileIcon.len(), kTileIcon.ptr,
@@ -285,8 +254,7 @@ inline Node* grid_tile(Ui& ui, const GridLayout& l, const FolderView* v, u32 r) 
                     renaming ? ui.c(RenameField, RenameProps{m})->key(1)
                              : ui.text("truncate text-xs leading-4 font-medium", e->name()),
                     ui.text("truncate text-[11px] leading-3.5 text-muted-foreground", ui.str(type.name)))),
-      tags ? tag_pills(ui, m, tags, extension, false) : nullptr,
-      ui.div("flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground", tags ? nullptr : extension,
+      ui.div("flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground", extension,
              ui.text("min-w-0 truncate tabular-nums", ui.str(when)), ui.div("flex-1"),
              size.len() ? ui.text("shrink-0 tabular-nums", ui.str(size)) : nullptr));
   tile->data("row", ui.fmt("%u", r))
@@ -297,7 +265,6 @@ inline Node* grid_tile(Ui& ui, const GridLayout& l, const FolderView* v, u32 r) 
   if (r == v->cursor) tile->data("cursor", Str());
   if (marks & MarkCut) tile->data("cut", Str());
   if (drop) tile->data("drop", Str());
-  if (tags) tile->data("tagged", Str());
   return tile;
 }
 
@@ -648,8 +615,6 @@ inline Node* PreviewPane(Ui& ui) {
     details[1] = {"Size", dir ? Str() : bytes.len() ? ui.fmt("%.*s (%.*s bytes)", (int)size.len(), size.ptr, (int)bytes.len(), bytes.ptr)
                                                   : ui.str(size)};
     details[2] = {"Location", place_relative(ui, m->places, v->path.str())};
-    u8 tags = m->tags.get(fs::path_join(scratch(), v->path.str(), e->name()));
-    details[3] = {"Tags", {}, tag_pills(ui, m, tags, nullptr, true)};
     activity[0] = {"Modified", e->modified ? ui.str(format_time(scratch(), e->modified)) : Str()};
     activity[1] = {"Created", e->created ? ui.str(format_time(scratch(), e->created)) : Str()};
     activity[2] = {"Opened", e->accessed ? ui.str(format_time(scratch(), e->accessed)) : Str()};

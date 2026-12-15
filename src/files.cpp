@@ -19,12 +19,10 @@
 // watchers, operations, volumes and places run on workers (platform/fs.h). An idle window runs no
 // frames and uses no CPU.
 //
-// Settings (the last folder, window size, per-folder sort, columns, hidden files, view, theme and
-// mode) live in <Config>/inkwell-files/settings.txt, written on a worker about a second after a
-// change, and on exit (the window's place: when it closes). The separate tags.db is a sparse,
-// path-keyed app index, mapped on a worker at start (no tags show until it is open) and saved the
-// same way; tags never write streams or sidecars into the browsed folder. When the session ends
-// (log off, restart) both are written on the UI thread, before the process ends.
+// Settings (the last folder, bookmarks, window size, per-folder sort, columns, hidden files, view,
+// theme and mode) live in <Config>/inkwell-files/settings.txt, written on a worker about a second
+// after a change, and on exit (the window's place: when it closes). When the session ends (log off,
+// restart) it is written on the UI thread, before the process ends.
 #include "base/base.h"
 #include "ui/app_window.h"
 
@@ -401,7 +399,7 @@ int main(int argc, char** argv) {
   // The settings, and the folder to show: listed on a worker right away, while the window and the
   // GPU start.
   SavedState saved;
-  String settings_file, tags_file;
+  String settings_file;
   // The app's defaults (the settings file overrides them): the grid and the preview pane, by name.
 #if IW_DEV
   // Benchmarks keep the model's (the list) so their numbers compare across builds.
@@ -422,17 +420,12 @@ int main(int argc, char** argv) {
     Str sp = settings_path(scratch());
 #endif
     settings_file.append(sp);
-    if (sp.len()) {
-      settings_load(sp, &saved);
-      tags_file.append(fs::path_join(scratch(), fs::path_parent(sp), "tags.db"));
-    }
+    if (sp.len()) settings_load(sp, &saved);
   }
   Model* m = heap_new<Model>();
   model_init(m, platform_host(), saved.settings);
   m->folder_sorts = move(saved.folder_sorts);
-  m->tags.file = move(tags_file);
-  // tags.db is mapped on a worker: a share that stopped answering never holds the first frame.
-  tags_open_start(m);
+  m->bookmarks = move(saved.bookmarks);
   String start;
   if (folder_arg) start.append(cstr(folder_arg));
   else if (saved.folder.len()) start.append(saved.folder.str());
@@ -476,8 +469,8 @@ int main(int argc, char** argv) {
   m->host.drag_files = platform_drag(app, m);
   // Window events the model hears: a resize shows more or fewer rows. Closing: where the window
   // was, for the next start (read while the window still exists). The session ending (log off,
-  // restart for updates): the process ends soon after the handler returns, so the settings and the
-  // tags are written in it.
+  // restart for updates): the process ends soon after the handler returns, so the settings are
+  // written in it.
   app->on_event_first = [m, app, link](const pf::Event& e) {
     if (e.kind == pf::EventKind::Resize || e.kind == pf::EventKind::Scale) notify(m, ChangedRows);
     // Back from another app: what was cut here may no longer be on the clipboard.
@@ -491,7 +484,7 @@ int main(int argc, char** argv) {
     if (e.kind == pf::EventKind::Close) capture_placement(app, m);
     if (e.kind == pf::EventKind::EndSession) {
       capture_placement(app, m);
-      if (!persist_now(m)) log_info("Files: the settings or the tags could not be saved as the session ended");
+      if (!persist_now(m)) log_info("Files: the settings could not be saved as the session ended");
     }
     return false;
   };
@@ -547,26 +540,24 @@ int main(int argc, char** argv) {
 #endif
 
   model_shutdown(m);
-  // The listings and operations cancelled above still report (their on_done): let them. tags.db
-  // still opening gets as long, so the tags those operations moved are saved.
+  // The listings and operations cancelled above still report (their on_done): let them.
   {
     u64 until = time_ns() + 2000 * 1000000ull;
-    while ((!fs::idle() || m->tags.loading) && time_ns() < until) {
+    while (!fs::idle() && time_ns() < until) {
       pf::pump();
       files_sleep_ms(1);
     }
   }
-  // What the next start restores (the folder last shown, the window), and the tags, which the
-  // operations above can have moved.
-  if (!persist_now(m)) log_info("Files: the settings or the tags could not be saved");
+  // What the next start restores (the folder last shown, bookmarks, the window).
+  if (!persist_now(m)) log_info("Files: the settings could not be saved");
   heap_delete(app);
   heap_delete(link);
   heap_delete(m);
   return code;
 }
 
-// The app's implementation files; the library links in separately. model.cpp (the tag index's
-// atomic replacement) and folder_path.cpp include windows.h on Windows: last, so it stays out of the
+// The app's implementation files; the library links in separately. model.cpp (atomic settings
+// replacement) and folder_path.cpp include windows.h on Windows: last, so it stays out of the
 // code above.
 #include "model.cpp"
 #include "folder_path.cpp"

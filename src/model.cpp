@@ -3,11 +3,7 @@
 #if IW_OS_WINDOWS
 #include <windows.h>
 #else
-#include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
-#include <sys/file.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -31,111 +27,28 @@ static bool is_separator(char c) {
 #endif
 }
 
-// Missing is a valid empty editing base. An empty/truncated or unreadable file isn't.
-static bool tag_load(Str path, FileMap* map) {
-#ifdef IW_TEST_FILES_TAG_LOAD
-  IW_TEST_FILES_TAG_LOAD();
-#endif
-#ifdef IW_TEST_FILES_TAG_MAP
-  bool mapped = IW_TEST_FILES_TAG_MAP(path, map);
-#else
-  bool mapped = file_map(path, map);
-#endif
-  if (mapped) return map->size >= 4;
-  ArenaScope scope(scratch());
+static int path_compare(Str a, Str b) {
+  for (usize i = 0; i < min(a.len(), b.len()); i++) {
+    u8 x = (u8)a[i], y = (u8)b[i];
 #if IW_OS_WINDOWS
-  if (GetFileAttributesW(utf8_to_wide(scratch(), path)) != INVALID_FILE_ATTRIBUTES) return false;
-  DWORD error = GetLastError();
-  return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
-#else
-  String name(path);
-  struct stat st;
-  return lstat(name.c_str(), &st) < 0 && errno == ENOENT;
+    if (x == '/') x = '\\';
+    if (y == '/') y = '\\';
+    if (x >= 'A' && x <= 'Z') x += 32;
+    if (y >= 'A' && y <= 'Z') y += 32;
 #endif
+    if (x != y) return (int)x - y;
+  }
+  return a.len() == b.len() ? 0 : a.len() < b.len() ? -1 : 1;
 }
 
-void TagStore::open() const {
-  readable = !file.len() || tag_load(file.str(), &snapshot.map);
-  opened = true;
+static Str trim_path_root(Str path) {
+  Str name = fs::path_name(path);  // drops trailing separators while retaining volume roots
+  return name.len() ? sub(path, 0, (usize)(name.ptr - path.ptr) + name.len()) : path;
 }
 
-struct TagWriteLock {
-#if IW_OS_WINDOWS
-  HANDLE handle = INVALID_HANDLE_VALUE;
-  bool acquire(const String& name) {
-    ArenaScope scope(scratch());
-    handle = CreateFileW(utf8_to_wide(scratch(), name.str()), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    return handle != INVALID_HANDLE_VALUE;
-  }
-  ~TagWriteLock() { if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle); }
-#else
-  int fd = -1;
-  bool acquire(const String& name) {
-    fd = ::open(name.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-    return fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0;
-  }
-  ~TagWriteLock() { if (fd >= 0) close(fd); }
-#endif
-};
-
-// The rows are well formed, sorted and unique: a damaged index is never edited or merged into, so
-// a partial reconstruction never replaces it. No map (no index yet) is a valid empty one.
-static bool tag_valid(const TagSnapshot& s) {
-  if (!s.map.data) return true;
-  u32 n = s.count();
-  if (!n && (s.map.size != 4 || s.word(0))) return false;
-  Str last;
-  for (u32 j = 0; j < n; j++) {
-    TagRow hit = s.row(j);
-    if (!hit.mask || find(hit.path, '\0') >= 0 || tag_path_compare(last, hit.path) >= 0) return false;
-    last = hit.path;
-  }
-  return !n || s.word(n) == s.map.size;
-}
-
-// Where path is or would go in sorted (by tag_path_compare).
-static u32 tag_lower(const Array<TaggedPath>& sorted, Str path) {
-  u32 lo = 0, hi = sorted.len;
-  while (lo < hi) {
-    u32 mid = lo + (hi - lo) / 2;
-    if (tag_path_compare(sorted[mid].path.str(), path) < 0) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-
-bool TagStore::set(Str path, u8 mask) {
-  if (loading || !path.len() || mask > kAllTags || get(path) == mask || !readable) return false;
-  if (snapshot.map.data) {
-    // Validate before editing: never replace a damaged database with a partial reconstruction.
-    if (!tag_valid(snapshot)) return false;
-    u32 n = snapshot.count();
-    edits.reserve(n);
-    for (u32 j = 0; j < n; j++) {
-      TagRow hit = snapshot.row(j);
-      edits.push({String(hit.path), hit.mask});
-    }
-    baseline = snapshot.map;
-    snapshot.map = {};
-  }
-  u32 i = lower(path);
-  if (i < edits.len && !tag_path_compare(edits[i].path.str(), path)) {
-    if (!mask) edits.remove(i);
-    else edits[i].mask = mask;
-  } else {
-    edits.insert(i, TaggedPath{String(path), mask});
-  }
-  u32 c = tag_lower(changes, path);
-  if (c < changes.len && !tag_path_compare(changes[c].path.str(), path)) changes[c].mask = mask;
-  else changes.insert(c, TaggedPath{String(path), mask});
-  dirty = true;
-  return true;
-}
-
-// Replaces path whole: a staged copy beside it ("tags.db.1234.new") is renamed over it, so a crash
-// leaves the old file or the new one, never a part of one, and a reader of the old one (another
-// instance's mapping) keeps reading it. map: the new file, mapped before the rename.
-static bool file_replace(Str path, const void* data, usize size, FileMap* map = nullptr) {
+// Replaces path whole: a staged copy beside it ("settings.txt.1234.new") is renamed over it, so a
+// crash leaves the old file or the new one, never a part of one.
+static bool file_replace(Str path, const void* data, usize size) {
   String stage(path);
 #if IW_OS_WINDOWS
   stage.appendf(".%lu.new", GetCurrentProcessId());
@@ -143,7 +56,6 @@ static bool file_replace(Str path, const void* data, usize size, FileMap* map = 
   stage.appendf(".%ld.new", (long)getpid());
 #endif
   bool ok = file_write(stage.str(), data, size);
-  if (map) ok = ok && file_map(stage.str(), map) && map->size == size;
 #if IW_OS_WINDOWS
   ArenaScope scope(scratch());
   const wchar_t* from = utf8_to_wide(scratch(), stage.str());
@@ -153,7 +65,6 @@ static bool file_replace(Str path, const void* data, usize size, FileMap* map = 
   ok = ok && rename(stage.c_str(), to.c_str()) == 0;
 #endif
   if (!ok) {
-    if (map) file_unmap(map);
 #if IW_OS_WINDOWS
     DeleteFileW(from);
 #else
@@ -161,100 +72,6 @@ static bool file_replace(Str path, const void* data, usize size, FileMap* map = 
 #endif
   }
   return ok;
-}
-
-// Publishes changes (absolute masks, 0: no tag) over the index on disk now, under its writer lock.
-// merged: that index is no longer baseline (another instance saved since this one loaded or saved
-// it), so its rows stay with each change over its path: A tags x.jpg Important, B tags y.jpg Work
-// and saves first, A's save then writes both. Returns what failed ("is in use"), else nullptr;
-// written then maps the new index.
-static const char* tag_write(Str file, const FileMap& baseline, Slice<const TaggedPath> changes, FileMap* written, bool* merged) {
-  String lock_name(file);
-  lock_name.append(".lock");
-  TagWriteLock lock;
-  if (!lock.acquire(lock_name)) return "is in use";
-  TagSnapshot current;
-  if (!tag_load(file, &current.map)) {
-    file_unmap(&current.map);
-    return "cannot be read";
-  }
-  *merged = current.map.size != baseline.size || (current.map.size && memcmp(current.map.data, baseline.data, current.map.size));
-  if (!tag_valid(current)) {
-    file_unmap(&current.map);
-    return "is damaged";
-  }
-  u32 n = current.count();
-  Array<TagRow> rows;
-  rows.reserve(n + (u32)changes.len);
-  for (u32 i = 0, j = 0; i < n || j < changes.len;) {
-    int order = i == n ? 1 : j == changes.len ? -1 : tag_path_compare(current.row(i).path, changes[j].path.str());
-    if (order < 0) {
-      rows.push(current.row(i++));
-      continue;
-    }
-    const TaggedPath& c = changes[j++];
-    if (c.mask) rows.push({order ? c.path.str() : current.row(i).path, c.mask});
-    if (!order) i++;
-  }
-  u64 size = ((u64)rows.len + 1) * 4;
-  for (const TagRow& r : rows) size += 1 + r.path.len();
-  bool ok = size <= 0xffffffffu;
-  if (ok) {
-    Array<u8> bytes;
-    u8* data = bytes.push_uninit((u32)size);
-    auto word = [&](u32 i, u32 v) {
-      for (u32 k = 0; k < 4; k++) data[(usize)i * 4 + k] = (u8)(v >> (8 * k));
-    };
-    word(0, rows.len);
-    u32 at = (rows.len + 1) * 4;
-    for (u32 i = 0; i < rows.len; i++) {
-      data[at++] = rows[i].mask;
-      memcpy(data + at, rows[i].path.ptr, rows[i].path.len());
-      at += (u32)rows[i].path.len();
-      word(i + 1, at);
-    }
-    // Replace, don't truncate: another instance can still be reading the old mapping.
-    ok = file_replace(file, data, bytes.len, written);
-  }
-  file_unmap(&current.map);
-  return ok ? nullptr : "cannot be written";
-}
-
-void TagStore::published(FileMap written, bool merged) {
-  if (!merged) {
-    file_unmap(&baseline);
-    baseline = written;
-    dirty = changes.len > 0;
-    return;
-  }
-  // The rows are written's now (another instance's with ours over them); the changes made since
-  // the save started go over them again.
-  Array<TaggedPath> later = move(changes);
-  edits.clear();
-  file_unmap(&snapshot.map);
-  file_unmap(&baseline);
-  snapshot.map = written;
-  dirty = false;
-  for (const TaggedPath& c : later) set(c.path.str(), c.mask);
-}
-
-bool TagStore::save(const char** why) {
-  if (!dirty || !file.len()) return true;
-  FileMap written{};
-  bool merged = false;
-  if (const char* error = tag_write(file.str(), baseline, changes.slice(), &written, &merged)) {
-    if (why) *why = error;
-    return false;
-  }
-  changes.clear();
-  published(written, merged);
-  return true;
-}
-
-static String tag_folder_prefix(Str folder) {
-  String prefix(folder);
-  if (folder.len() && !is_separator(folder[folder.len() - 1])) prefix.append(fs::kSeparator);
-  return prefix;
 }
 
 static void set_string(String& s, Str v) {
@@ -531,36 +348,7 @@ static void filter_rows(FolderView* v, Str folded, bool fuzzy, const u8* cand) {
   IW_TEST_FILES_VISIT(n);
   v->view.clear();
   v->view.reserve(n);
-  if (starts_with(folded, "tag:")) {
-    u8 mask = 0;
-    for (u32 t = 0; t < IW_COUNT(kTagFilters); t++)
-      if (starts_with(kTagFilters[t], folded)) mask |= (u8)(1u << t);
-    // Query the sparse folder index once. Never open or fetch metadata for each listing entry.
-    Array<Str> names;
-    if (mask && m->tags.count()) {
-      String prefix = tag_folder_prefix(v->path.str());
-      m->tags.under(prefix.str(), [&](TagRow hit) {
-        Str name = sub(hit.path, prefix.len());
-        if (!(hit.mask & mask) || !name.len()) return;
-        for (char c : name) if (is_separator(c)) return;
-        names.push(name);
-      });
-    }
-    if (!cand) v->unfiltered = 0;
-    for (u32 i = 0; i < n; i++) {
-      if ((cand && !cand[i]) || entry_hidden(m, v->items[i])) continue;
-      if (!cand) v->unfiltered++;
-      Str name = v->items[i]->name();
-      u32 lo = 0, hi = names.len;
-      while (lo < hi) {
-        u32 mid = lo + (hi - lo) / 2;
-        if (tag_path_compare(names[mid], name) < 0) lo = mid + 1;
-        else hi = mid;
-      }
-      if (lo < names.len && !tag_path_compare(names[lo], name)) v->view.push(i);
-    }
-    v->substring_rows = v->view.len;
-  } else if (!folded.len()) {
+  if (!folded.len()) {
     for (u32 i = 0; i < n; i++)
       if ((!cand || cand[i]) && !entry_hidden(m, v->items[i])) v->view.push(i);
     v->substring_rows = v->view.len;
@@ -2205,51 +1993,6 @@ static void apply_folder_sort(FolderView* source, fs::SortOptions sort, u64 sequ
 
 static void persist_schedule(Model* m);
 
-static void tags_changed(Model* m) {
-  FolderView* v = active_view(m);
-  if (v && starts_with(v->filter_applied.str(), "tag:")) {
-    build_view(v);
-    sync_rows(v);
-    reveal_cursor(v);
-  }
-  if (m->tags.dirty && m->tags.file.len()) persist_schedule(m);
-  notify(m, ChangedRows | ChangedSelection | ChangedScroll);
-}
-
-// A tag click while tags.db opens (TagStore::loading), or an operation's result then (tag_receipt):
-// applied in order once it is open (tags_opened).
-struct TagPending {
-  String path;  // a click: the tag it adds there
-  u32 tag = 0;
-  bool receipt = false;  // a result: what apply_tag_results reads, its paths in data
-  fs::OpKind kind = fs::OpKind::Copy;
-  Array<String> sources;
-  fs::OpResult res;
-  Arena data{};
-  ~TagPending() { arena_destroy(data); }
-};
-
-constexpr Str kTagsUnreadable = "Cannot edit tags: the tag index is unreadable or invalid";
-
-void toggle_tag(Model* m, Str path, u32 tag) {
-  if (!path.len() || tag >= IW_COUNT(kTagNames)) return;
-  if (m->tags.loading) {
-    TagPending* p = heap_new<TagPending>();
-    p->path.append(path);
-    p->tag = tag;
-    m->tag_pending.push(p);
-  } else if (!m->tags.set(path, (u8)(m->tags.get(path) ^ (1u << tag)))) {
-    set_status(m, kTagsUnreadable, true);
-    return;
-  }
-  // An edit can concern a Keep Both name not known at launch. Observe future placements,
-  // never derive their destinations from the requested paths.
-  for (OpRecord* r : m->ops)
-    if (r->op && (r->kind == fs::OpKind::Copy || r->kind == fs::OpKind::Move || r->kind == fs::OpKind::Restore))
-      fs::op_record_transfers(r->op);
-  if (!m->tags.loading) tags_changed(m);
-}
-
 void set_sort(Model* m, fs::SortBy by, bool descending) {
   FolderView* v = active_view(m);
   if (!v) return;
@@ -2294,8 +2037,7 @@ void set_filter(Model* m, Str text) {
     ArenaScope scope(scratch());
     Str folded = fold_text(scratch(), text);
     Str old = v->filter_applied.str();
-    if (old.len() && folded.len() > old.len() && starts_with(folded, old) && v->fuzzy_applied == m->fuzzy &&
-        starts_with(folded, "tag:") == starts_with(old, "tag:")) {
+    if (old.len() && folded.len() > old.len() && starts_with(folded, old) && v->fuzzy_applied == m->fuzzy) {
       // The text grew: only the rows that matched can match.
       u32 n = v->items.len;
       u8* cand = (u8*)arena_alloc_zero(scratch(), n + 1, 1);
@@ -2702,140 +2444,6 @@ static void finish_undo(Model* m, OpRecord* r, const fs::OpResult& res) {
   }
 }
 
-static Str tag_root(Str path) {
-  Str name = fs::path_name(path);  // drops trailing separators while retaining volume roots
-  return name.len() ? sub(path, 0, (usize)(name.ptr - path.ptr) + name.len()) : path;
-}
-
-static Array<TaggedPath> tag_tree(const TagStore& tags, Str root) {
-  root = tag_root(root);
-  Array<TaggedPath> rows;
-  if (u8 mask = tags.get(root)) rows.push({String(root), mask});
-  String prefix = tag_folder_prefix(root);
-  tags.under(prefix.str(), [&](TagRow hit) { rows.push({String(hit.path), hit.mask}); });
-  return rows;
-}
-
-static bool clear_tag_tree(TagStore& tags, Str path) {
-  bool changed = false;
-  for (const TaggedPath& rec : tag_tree(tags, path)) changed |= tags.set(rec.path.str(), 0);
-  return changed;
-}
-
-static bool below_copied_link(Str path, Slice<const Str> links) {
-  for (Str link : links)
-    if (path.len() > link.len() && is_separator(path[link.len()]) && !tag_path_compare(sub(path, 0, link.len()), link)) return true;
-  return false;
-}
-
-static bool transfer_tag_tree(TagStore& tags, fs::OpKind kind, Str from, Str to, bool subtree, Slice<const Str> links = {}) {
-  if (!from.len()) return clear_tag_tree(tags, to);
-  Str source = tag_root(from), target = tag_root(to);
-  if (!tag_path_compare(source, target)) return false;
-  Array<TaggedPath> src = tag_tree(tags, source);
-  bool changed = clear_tag_tree(tags, target);
-  for (const TaggedPath& rec : src) {
-    Str path = rec.path.str();
-    if (kind != fs::OpKind::Copy) changed |= tags.set(path, 0);
-    if (path.len() != source.len() && (!subtree || below_copied_link(path, links))) continue;
-    ArenaScope scope(scratch());
-    Str suffix = sub(path, source.len());
-    if (suffix.len() && is_separator(suffix[0])) suffix = sub(suffix, 1);
-    Str dest = suffix.len() ? fs::path_join(scratch(), target, suffix) : target;
-    changed |= tags.set(dest, rec.mask);
-  }
-  return changed;
-}
-
-static bool tag_subtree(u32 flags) {
-  return (flags & fs::EntryDir) && !(flags & (fs::EntryLink | fs::EntryJunction));
-}
-
-// The worker delivers transfers in sequence order. Only the directory itself merges its tags;
-// every successful child has already applied its own receipt, even when a sibling was skipped.
-// kind and sources: the operation's (OpRecord).
-static bool apply_tag_results(TagStore& tags, fs::OpKind kind, const Array<String>& sources, const fs::OpResult& res) {
-  if (!tags.count()) return false;
-  bool changed = false;
-  for (usize i = 0; i < res.transfers.len; i++) {
-    const fs::OpTransfer& t = res.transfers[i];
-    IW_ASSERT(!i || res.transfers[i - 1].sequence < t.sequence);
-    if (t.merged_dir) {
-      Str source = tag_root(t.source), target = tag_root(t.actual_destination);
-      u8 mask = tags.get(source);
-      if (!mask || !tag_path_compare(source, target)) continue;
-      if (kind != fs::OpKind::Copy && !t.partial_move) changed |= tags.set(source, 0);
-      changed |= tags.set(target, (u8)(tags.get(target) | mask));
-    } else {
-      changed |= transfer_tag_tree(tags, t.partial_move ? fs::OpKind::Copy : kind, t.source, t.actual_destination,
-                                   !t.incomplete_dir && tag_subtree(t.flags), t.link_roots);
-      if (t.partial_move)
-        for (Str retired : t.partial_move->retired_roots) changed |= clear_tag_tree(tags, retired);
-    }
-  }
-  if (kind == fs::OpKind::Rename || kind == fs::OpKind::CreateFolder)
-    for (const fs::OpPlaced& p : res.placed)
-      changed |= transfer_tag_tree(tags, kind, p.source, p.path, tag_subtree(p.entry.flags));
-  if (kind == fs::OpKind::Trash) {
-    for (u32 i = 0; i < res.trashed.len && i < sources.len; i++)
-      if (res.trashed[i].len()) changed |= transfer_tag_tree(tags, kind, sources[i].str(), res.trashed[i], true);
-    for (Str path : res.completed_sources) changed |= clear_tag_tree(tags, path);
-  }
-  if (kind == fs::OpKind::Delete && !res.cancelled && !res.failed && !res.skipped && res.error == fs::Error::None)
-    for (const String& src : sources) changed |= clear_tag_tree(tags, src.str());
-  return changed;
-}
-
-static bool apply_tag_results(TagStore& tags, const OpRecord& r, const fs::OpResult& res) {
-  return apply_tag_results(tags, r.kind, r.sources, res);
-}
-
-// What apply_tag_results reads of an operation that ended while tags.db opened, copied: the
-// result's paths live only through on_done.
-static TagPending* tag_receipt(const OpRecord& r, const fs::OpResult& res) {
-  TagPending* p = heap_new<TagPending>();
-  p->receipt = true;
-  p->kind = r.kind;
-  for (const String& s : r.sources) p->sources.push(String(s.str()));
-  Arena& a = p->data;
-  auto path = [&](Str s) {
-    if (!s.len()) return Str();
-    char* c = arena_array<char>(a, s.len());
-    memcpy(c, s.ptr, s.len());
-    return Str(c, s.len());
-  };
-  auto paths = [&](Slice<const Str> list) {
-    Str* out = list.len ? arena_array<Str>(a, list.len) : nullptr;
-    for (usize i = 0; i < list.len; i++) out[i] = path(list[i]);
-    return Slice<const Str>(out, list.len);
-  };
-  fs::OpResult& o = p->res;
-  o.error = res.error;
-  o.cancelled = res.cancelled;
-  o.done = res.done, o.skipped = res.skipped, o.failed = res.failed;
-  fs::OpTransfer* t = res.transfers.len ? arena_array<fs::OpTransfer>(a, res.transfers.len) : nullptr;
-  for (usize i = 0; i < res.transfers.len; i++) {
-    t[i] = res.transfers[i];
-    t[i].source = path(t[i].source);
-    t[i].actual_destination = path(t[i].actual_destination);
-    t[i].link_roots = paths(t[i].link_roots);
-    if (const fs::OpPartialMove* moved = t[i].partial_move)
-      t[i].partial_move = arena_new<fs::OpPartialMove>(a, fs::OpPartialMove{paths(moved->retired_roots)});
-  }
-  o.transfers = {t, res.transfers.len};
-  fs::OpPlaced* placed = res.placed.len ? arena_array<fs::OpPlaced>(a, res.placed.len) : nullptr;
-  for (usize i = 0; i < res.placed.len; i++) {
-    placed[i] = {};
-    placed[i].source = path(res.placed[i].source);
-    placed[i].path = path(res.placed[i].path);
-    placed[i].entry.flags = res.placed[i].entry.flags;
-  }
-  o.placed = {placed, res.placed.len};
-  o.trashed = paths(res.trashed);
-  o.completed_sources = paths(res.completed_sources);
-  return p;
-}
-
 static void release_waiters(Model* m);
 
 // The rest of path below folder ("Drafts\Art"); the whole path when it is not below it.
@@ -2863,9 +2471,6 @@ static void op_done(Model* m, u32 id, const fs::OpResult& res) {
     if (m->conflicts[i].op_id == id) m->conflicts.remove(i);
     else i++;
   }
-  bool tag_changes = false;
-  if (m->tags.loading) m->tag_pending.push(tag_receipt(*r, res));
-  else tag_changes = apply_tag_results(m->tags, *r, res);
   if (m->shut) return;
   if (moves_sorts(r)) {
     for (const fs::OpPlaced& p : res.placed)
@@ -2876,7 +2481,6 @@ static void op_done(Model* m, u32 id, const fs::OpResult& res) {
         if (default_sort(m->folder_sorts[i].order)) m->folder_sorts.remove(i);
     persist_schedule(m);
   }
-  if (tag_changes) tags_changed(m);
   if (r->undoing) finish_undo(m, r, res);
   // What the operation made gets selected where it shows (the watcher brings it in).
   Str made = res.path;
@@ -2948,7 +2552,7 @@ static void op_done(Model* m, u32 id, const fs::OpResult& res) {
         break;
       }
   }
-  release_waiters(m);  // the earlier operation's confirmed tags are visible before its successors launch
+  release_waiters(m);  // launch queued operations waiting on overlapping paths
   refresh_volumes(m);  // free space changed
   notify(m, ChangedOps | ChangedDialog);
 }
@@ -2961,31 +2565,6 @@ struct OpExtra {
   u64 clip_seq = 0;
   u32 cut_gen = 0;
 };
-
-static bool tagged_scope(const TagStore& tags, Str path) {
-  Str root = tag_root(path);
-  if (!root.len()) return false;
-  if (tags.get(root)) return true;
-  String prefix = tag_folder_prefix(root);
-  u32 i = tags.lower(prefix.str());
-  if (i == tags.count()) return false;
-  Str hit = tags.row(i).path;
-  return hit.len() >= prefix.len() && !tag_path_compare(sub(hit, 0, prefix.len()), prefix.str());
-}
-
-static bool needs_tag_transfers(const TagStore& tags, const fs::OpOptions& o) {
-  if (o.kind != fs::OpKind::Copy && o.kind != fs::OpKind::Move && o.kind != fs::OpKind::Restore) return false;
-  if (tags.loading) return true;  // its tags are not known yet
-  if (!tags.count()) return false;
-  // These are the requested scopes, used only to opt in. Never assign a destination from them.
-  for (usize i = 0; i < o.sources.len; i++) {
-    ArenaScope scope(scratch());
-    if (tagged_scope(tags, o.sources[i])) return true;
-    Str target = i < o.targets.len ? o.targets[i] : fs::path_join(scratch(), o.target, fs::path_name(o.sources[i]));
-    if (tagged_scope(tags, target)) return true;
-  }
-  return false;
-}
 
 static Slice<const Str> str_slice(Arena& a, const Array<String>& list);
 
@@ -3039,7 +2618,7 @@ static Str scope_namespace(Str path, bool* unc) {
   path = sub(path, 2);
   if (path.len() < 2 || (path[0] != '?' && path[0] != '.') || !is_separator(path[1])) return path;
   path = sub(path, 2);
-  *unc = path.len() >= 4 && !tag_path_compare(sub(path, 0, 3), "UNC") && is_separator(path[3]);
+  *unc = path.len() >= 4 && !path_compare(sub(path, 0, 3), "UNC") && is_separator(path[3]);
   return *unc ? sub(path, 4) : path;
 }
 
@@ -3064,16 +2643,16 @@ static bool scopes_overlap(Str a, Str b) {
   for (;;) {
     Str x = scope_component(&a), y = scope_component(&b);
     if (!x.len() || !y.len()) return true;
-    if (!tag_path_compare(x, y)) continue;
+    if (!path_compare(x, y)) continue;
     ArenaScope scope(scratch());
     if (CompareStringOrdinal(utf8_to_wide(scratch(), x), -1, utf8_to_wide(scratch(), y), -1, TRUE) != CSTR_EQUAL)
       return false;
   }
 #else
-  a = tag_root(a);
-  b = tag_root(b);
+  a = trim_path_root(a);
+  b = trim_path_root(b);
   if (a.len() > b.len()) swap(a, b);
-  return a.len() && !tag_path_compare(a, sub(b, 0, a.len())) &&
+  return a.len() && !path_compare(a, sub(b, 0, a.len())) &&
          (a.len() == b.len() || is_separator(a[a.len() - 1]) || is_separator(b[a.len()]));
 #endif
 }
@@ -3094,7 +2673,6 @@ static OpRecord* earlier_overlap(Model* m, const OpRecord* r) {
 }
 
 static void start_record(Model* m, OpRecord* r, fs::OpOptions o) {
-  o.record_transfers = needs_tag_transfers(m->tags, o);
   r->sort_sequence = m->sort_sequence;
   r->op = fs::op_start(o);
 }
@@ -3792,6 +3370,7 @@ void menu_open(Model* m, V2 pos, bool on_row) {
   m->menu.pos = pos;
   m->menu.on_row = on_row;
   m->menu.tab_id = 0;
+  m->menu.bookmark_path.clear();
   m->menu.can_paste = !on_row && m->host.clipboard_has_files && m->host.clipboard_has_files();
   notify(m, ChangedMenu);
 }
@@ -3802,6 +3381,18 @@ void menu_open_tab(Model* m, V2 pos, u32 tab_id) {
   m->menu.pos = pos;
   m->menu.on_row = false;
   m->menu.tab_id = tab_id;
+  m->menu.bookmark_path.clear();
+  notify(m, ChangedMenu);
+}
+
+void menu_open_bookmark(Model* m, V2 pos, Str path) {
+  if (!path.len() || !is_bookmarked(m, path)) return;
+  clear_status(m);
+  m->menu.open = true;
+  m->menu.pos = pos;
+  m->menu.on_row = false;
+  m->menu.tab_id = 0;
+  set_string(m->menu.bookmark_path, path);
   notify(m, ChangedMenu);
 }
 
@@ -4189,65 +3780,52 @@ void tree_toggle(Model* m, u32 node, u32 serial) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The tag index, opened on a worker
+// Bookmarks
 
-// tags.db mapped on a worker (tags_open_start). The model forgets the job when it goes first (a
-// share that stopped answering): the job then cleans up after itself.
-struct TagOpen {
-  Model* m = nullptr;  // UI thread only
-  Fn<void(Fn<void()>)> post;
-  Thread* thread = nullptr;
-  String file;
-  FileMap map{};
-  bool readable = false;
-};
-
-// The index is open: what waited for it applies in order (a.txt tagged, then moved: tagged where it
-// went). Every tag showed off meanwhile, so a click adds its tag: on c.txt, Important already,
-// Important stays.
-static void tags_opened(TagOpen* job) {
-  thread_join(job->thread);
-  Model* m = job->m;
-  if (!m) {
-    file_unmap(&job->map);
-    heap_delete(job);
-    return;
-  }
-  m->tag_open = nullptr;
-  TagStore& t = m->tags;
-  t.snapshot.map = job->map;
-  t.readable = job->readable;
-  t.opened = true;
-  t.loading = false;
-  heap_delete(job);
-  for (TagPending* p : m->tag_pending) {
-    if (p->receipt) {
-      apply_tag_results(t, p->kind, p->sources, p->res);
-    } else {
-      u8 had = t.get(p->path.str()), mask = (u8)(had | (1u << p->tag));
-      if (mask != had && !t.set(p->path.str(), mask) && !m->shut) set_status(m, kTagsUnreadable, true);
-    }
-    heap_delete(p);
-  }
-  m->tag_pending.clear();
-  if (!m->shut) tags_changed(m);
+i32 bookmark_index(const Model* m, Str path) {
+  if (!path.len()) return -1;
+  for (u32 i = 0; i < m->bookmarks.len; i++)
+    if (same_path(m->bookmarks[i].str(), path)) return (i32)i;
+  return -1;
 }
 
-void tags_open_start(Model* m) {
-  TagStore& t = m->tags;
-  if (!t.file.len() || t.opened || t.loading || !m->host.post) return;
-  TagOpen* job = heap_new<TagOpen>();
-  job->m = m;
-  job->post = m->host.post;
-  job->file.append(t.file.str());
-  t.loading = true;
-  m->tag_open = job;
-  job->thread = thread_start(
-      [job] {
-        job->readable = tag_load(job->file.str(), &job->map);
-        job->post([job] { tags_opened(job); });
-      },
-      "files-tags");
+bool is_bookmarked(const Model* m, Str path) { return bookmark_index(m, path) >= 0; }
+
+bool bookmark_add(Model* m, Str path) {
+  Str clean = trim_path_root(path);
+  if (!clean.len() || is_bookmarked(m, clean)) return false;
+  clear_status(m);
+  m->bookmarks.push(String(clean));
+  notify(m, ChangedBookmarks);
+  return true;
+}
+
+bool bookmark_remove(Model* m, Str path) {
+  i32 idx = bookmark_index(m, path);
+  if (idx < 0) return false;
+  clear_status(m);
+  m->bookmarks.remove((u32)idx);
+  if (m->menu.open && m->menu.bookmark_path.len() && same_path(m->menu.bookmark_path.str(), path)) menu_close(m);
+  notify(m, ChangedBookmarks);
+  return true;
+}
+
+bool bookmark_toggle(Model* m, Str path) {
+  if (is_bookmarked(m, path)) {
+    bookmark_remove(m, path);
+    return false;
+  }
+  return bookmark_add(m, path);
+}
+
+bool bookmark_move(Model* m, u32 from, u32 to) {
+  if (from >= m->bookmarks.len || to >= m->bookmarks.len || from == to) return false;
+  clear_status(m);
+  String moved = move(m->bookmarks[from]);
+  m->bookmarks.remove(from);
+  m->bookmarks.insert(to, move(moved));
+  notify(m, ChangedBookmarks);
+  return true;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -4287,9 +3865,6 @@ void model_shutdown(Model* m) {
 Model::~Model() {
   model_shutdown(this);
   persist_join(this);  // a save still on its worker would otherwise end on a freed model
-  // tags.db still opening (a share that stopped answering): never wait for it here.
-  if (tag_open) tag_open->m = nullptr;
-  for (TagPending* p : tag_pending) heap_delete(p);
   for (OpRecord* r : ops) heap_delete(r);
   ops.clear();
 }
@@ -4377,6 +3952,18 @@ bool settings_load(Str path, SavedState* out) {
       ArenaScope scope(scratch());
       Str folder = percent_decode(scratch(), val);
       if (find(folder, '\0') < 0) set_string(out->folder, folder);
+    } else if (key == "bookmark") {
+      ArenaScope scope(scratch());
+      Str bm = trim_path_root(percent_decode(scratch(), val));
+      if (bm.len() && find(bm, '\0') < 0) {
+        bool dup = false;
+        for (const String& existing : out->bookmarks)
+          if (same_path(existing.str(), bm)) {
+            dup = true;
+            break;
+          }
+        if (!dup) out->bookmarks.push(String(bm));
+      }
     } else if (key == "folder_sort") {
       if (val.len() < 5 || val[1] != ',' || val[3] != ',' || val[0] < '0' || val[0] > '0' + (int)fs::SortBy::Type ||
           (val[2] != '0' && val[2] != '1')) continue;
@@ -4447,6 +4034,11 @@ static void append_folder_line(String& out, Str path) {
 static String settings_text(const SavedState& s) {
   String o("folder=");
   append_folder_line(o, s.folder.str());
+  for (const String& bm : s.bookmarks) {
+    if (!bm.len()) continue;
+    o.append("bookmark=");
+    append_folder_line(o, bm.str());
+  }
   for (const FolderSort& pref : s.folder_sorts) {
     if (default_sort(pref.order)) continue;  // kept only while a rename ran (apply_folder_sort)
     o.appendf("folder_sort=%d,%d,", (int)pref.order.by, pref.order.descending ? 1 : 0);
@@ -4478,20 +4070,14 @@ bool settings_save(Str path, const SavedState& s) {
 
 static constexpr u64 kSaveDelayNs = 1000000000ull;
 
-// One save on its worker: the settings' text and the tag changes, taken on the UI thread. When
-// persist_join takes its result first, the posted save_done only frees it.
+// One save on its worker: the settings' text, taken on the UI thread. When persist_join takes its
+// result first, the posted save_done only frees it.
 struct SaveJob {
   Model* m = nullptr;  // UI thread only
   Fn<void(Fn<void()>)> post;
   Thread* thread = nullptr;
   String settings_file, text;  // text empty: the settings are not written
   bool settings_ok = false;
-  String tags_file;            // empty: the tags are not written
-  FileMap baseline{};          // the index the changes were made over (the store's, taken)
-  Array<TaggedPath> changes;   // the store's, taken
-  const char* tags_error = nullptr;
-  bool merged = false;
-  FileMap written{};
 };
 
 // The settings' text now. shown: the folder is the active tab's when there is one (kept for the
@@ -4507,8 +4093,10 @@ static String persist_text(Model* m, bool shown = true) {
   s.maximized = p.maximized;
   s.size[0] = p.size[0], s.size[1] = p.size[1];
   s.folder_sorts = move(m->folder_sorts);  // lent, not copied
+  s.bookmarks = move(m->bookmarks);
   String text = settings_text(s);
   m->folder_sorts = move(s.folder_sorts);
+  m->bookmarks = move(s.bookmarks);
   return text;
 }
 
@@ -4525,12 +4113,10 @@ static void persist_schedule(Model* m) {
   m->host.post_after(kSaveDelayNs, [m] { persist_fire(m); });
 }
 
-// The status line for a save that failed ("" when none): the tags' when both failed. settings_file:
-// the settings could not be written there. tags_why: what failed for the tags ("is in use").
-static String save_error(Str settings_file, const char* tags_why) {
+// The status line for a save that failed ("" when none).
+static String save_error(Str settings_file) {
   String error;
-  if (tags_why) error.appendf("Cannot save tags: the tag index %s; the edits are kept for the next save", tags_why);
-  else if (settings_file.len())
+  if (settings_file.len())
     error.appendf("Cannot save the settings: %.*s cannot be written", (int)settings_file.len(), settings_file.ptr);
   return error;
 }
@@ -4540,25 +4126,7 @@ static String persist_apply(Model* m, SaveJob* job) {
   Persist& p = m->persist;
   bool settings_failed = job->text.len() && !job->settings_ok;
   if (job->text.len() && job->settings_ok) p.written = move(job->text);
-  if (job->tags_file.len()) {
-    TagStore& t = m->tags;
-    if (!job->tags_error) {
-      t.published(job->written, job->merged);
-      job->written = {};
-      if (job->merged && !m->shut) tags_changed(m);  // the other instance's tags show
-    } else {
-      // The edits stay over the same index for the next save; a change made since wins its path.
-      file_unmap(&t.baseline);
-      t.baseline = job->baseline;
-      job->baseline = {};
-      for (TaggedPath& c : job->changes) {
-        u32 i = tag_lower(t.changes, c.path.str());
-        if (i == t.changes.len || tag_path_compare(t.changes[i].path.str(), c.path.str())) t.changes.insert(i, move(c));
-      }
-      t.dirty = true;
-    }
-  }
-  return save_error(settings_failed ? job->settings_file.str() : Str(), job->tags_error);
+  return save_error(settings_failed ? job->settings_file.str() : Str());
 }
 
 // The status line says a save failed until one succeeds (unless another message replaced it).
@@ -4588,43 +4156,27 @@ static void save_done(SaveJob* job) {
       persist_begin(m);
     }
   }
-  file_unmap(&job->baseline);
-  file_unmap(&job->written);
   heap_delete(job);
 }
 
-// Takes what changed (the settings' text unless it is the one written, the tag changes) and
-// writes it on a worker.
+// Takes the settings' text unless it is the one written, and writes it on a worker.
 static void persist_begin(Model* m) {
   Persist& p = m->persist;
-  TagStore& t = m->tags;
   String text;
   if (p.settings_file.len()) {
     text = persist_text(m);
     if (text.str() == p.written.str()) text.clear();
   }
-  bool tags = t.dirty && t.file.len();
-  if (!text.len() && !tags) return;
+  if (!text.len()) return;
   SaveJob* job = heap_new<SaveJob>();
   job->m = m;
   job->post = m->host.post;
-  if (text.len()) {
-    job->settings_file.append(p.settings_file.str());
-    job->text = move(text);
-  }
-  if (tags) {
-    job->tags_file.append(t.file.str());
-    job->baseline = t.baseline;
-    t.baseline = {};
-    job->changes = move(t.changes);
-    t.dirty = false;
-  }
+  job->settings_file.append(p.settings_file.str());
+  job->text = move(text);
   p.job = job;
   job->thread = thread_start(
       [job] {
-        if (job->text.len()) job->settings_ok = file_replace(job->settings_file.str(), job->text.str().ptr, job->text.len());
-        if (job->tags_file.len())
-          job->tags_error = tag_write(job->tags_file.str(), job->baseline, job->changes.slice(), &job->written, &job->merged);
+        job->settings_ok = file_replace(job->settings_file.str(), job->text.str().ptr, job->text.len());
         job->post([job] { save_done(job); });
       },
       "files-save");
@@ -4666,11 +4218,10 @@ void persist_start(Model* m, Str settings_file, const SavedState& loaded) {
   set_string(p.folder, loaded.folder.str());
   if (settings_file.len()) {
     p.written = persist_text(m, false);
-    subscribe(m, ChangedNav | ChangedTabs | ChangedSettings, [m] { persist_schedule(m); });
+    subscribe(m, ChangedNav | ChangedTabs | ChangedSettings | ChangedBookmarks, [m] { persist_schedule(m); });
   }
   p.started = true;
-  if ((settings_file.len() && persist_text(m).str() != p.written.str()) || (m->tags.dirty && m->tags.file.len()))
-    persist_schedule(m);
+  if (settings_file.len() && persist_text(m).str() != p.written.str()) persist_schedule(m);
 }
 
 bool persist_now(Model* m) {
@@ -4685,11 +4236,7 @@ bool persist_now(Model* m) {
       else settings_failed = true;
     }
   }
-  const char* why = nullptr;
-  // Still opening (a share slow to answer): the clicks and results waiting for it stay unsaved.
-  if (m->tags.loading && m->tag_pending.len) why = "is still opening";
-  else m->tags.save(&why);
-  String error = save_error(settings_failed ? p.settings_file.str() : Str(), why);
+  String error = save_error(settings_failed ? p.settings_file.str() : Str());
   persist_report(m, error.str());
   return !error.len();
 }
