@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Inkwell Files
+Comment=Fast native file manager built with Inkwell
+Exec=files %F
+Icon=inkwell-files
+Terminal=false
+Categories=Utility;FileManager;System;

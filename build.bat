@@ -120,13 +120,17 @@ if defined IW_APP_VERSION (
 
 if defined TESTS_ONLY goto :build_tests
 
+set "RC=rc"
+where rc >nul 2>nul || set "RC=%WindowsSdkVerBinPath%x64\rc.exe"
+"%RC%" /nologo /fo "%OUT%\obj\files.res" assets\files.rc || exit /b 1
+
 if not "%CONFIG%"=="debug" goto :build_release
 set "CFLAGS=!BASE_FLAGS! /Z7 /Od /MD /DIW_DEBUG=1 /DIW_DEV=1 -fsanitize=address,undefined -fsanitize-address-use-after-return=always -fno-sanitize-recover=all"
 set "RTFLAGS=/nologo -fuse-ld=lld /MD -fsanitize=address,undefined"
 set "LFLAGS=/link /DEBUG /INCREMENTAL:NO /STACK:8388608 /SUBSYSTEM:CONSOLE user32.lib gdi32.lib dwmapi.lib"
 "%CC%" !CFLAGS! /c src\inkwell_debug.cpp "/Fo%OUT%\obj\inkwell_debug.obj" || exit /b 1
 "%CC%" !CFLAGS! /c src\files.cpp "/Fo%OUT%\obj\files.obj" || exit /b 1
-"%CC%" !RTFLAGS! "%OUT%\obj\files.obj" "%OUT%\obj\inkwell_debug.obj" "/Fe%OUT%\files.exe" !LFLAGS! || exit /b 1
+"%CC%" !RTFLAGS! "%OUT%\obj\files.obj" "%OUT%\obj\inkwell_debug.obj" "%OUT%\obj\files.res" "/Fe%OUT%\files.exe" !LFLAGS! || exit /b 1
 goto :build_app_done
 
 :build_release
@@ -137,7 +141,7 @@ set "LFLAGS=/link /DEBUG:NONE /INCREMENTAL:NO /STACK:8388608 /OPT:REF /OPT:ICF /
 "%CC%" /nologo /c /O2 /MT /GS- /W4 /WX !PREFIX_FLAGS! /clang:-march=x86-64 "%INKWELL_DIR%\src\platform\x86_64_v2.cpp" "/Fo%OUT%\obj\x86_64_v2.obj" || exit /b 1
 "%CC%" !CFLAGS! /c src\inkwell_ship.cpp "/Fo%OUT%\obj\inkwell_ship.obj" || exit /b 1
 "%CC%" !CFLAGS! /c src\files.cpp "/Fo%OUT%\obj\files.obj" || exit /b 1
-"%CC%" !RTFLAGS! "%OUT%\obj\files.obj" "%OUT%\obj\inkwell_ship.obj" "/Fe%OUT%\files.exe" !LFLAGS! || exit /b 1
+"%CC%" !RTFLAGS! "%OUT%\obj\files.obj" "%OUT%\obj\inkwell_ship.obj" "%OUT%\obj\files.res" "/Fe%OUT%\files.exe" !LFLAGS! || exit /b 1
 
 :build_app_done
 for %%f in ("%OUT%\files.exe") do echo %OUT%\files.exe: %%~zf bytes

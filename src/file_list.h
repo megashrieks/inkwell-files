@@ -55,12 +55,12 @@ struct RenameProps {
   bool operator==(const RenameProps&) const = default;
 };
 
-inline Node* RenameField(Ui& ui, const RenameProps& p) {
-  Model* m = use_model(ui, ChangedEdit);
-  Runtime* rt = ui.use_context(kAppCtx).rt;
-  Ref<Element*> input = ui.use_ref<Element*>(nullptr);
-  Document* doc = ui.document();
-  ui.use_layout_effect([input, rt, doc, m] {
+inline Node* RenameField(const RenameProps& p) {
+  Model* m = use_model(ChangedEdit);
+  Runtime* rt = use_context(kAppCtx).rt;
+  Ref<Element*> input = use_ref<Element*>(nullptr);
+  Document* doc = document();
+  use_layout_effect([input, rt, doc, m] {
     Element* el = input.get();
     if (!el) return;
     focus(doc, el, true);
@@ -74,9 +74,9 @@ inline Node* RenameField(Ui& ui, const RenameProps& p) {
   });
   (void)p;
   // cursor-text: the row or tile around it has cursor-default, which an input inherits.
-  return ui.el(Tag::Input,
-               "h-[20px] w-full min-w-0 cursor-text rounded-none border border-ring bg-background px-1 text-xs outline-none "
-               "selection:bg-primary selection:text-primary-foreground")
+  return el(Tag::Input,
+            "h-[20px] w-full min-w-0 cursor-text rounded-none border border-ring bg-background px-1 text-xs outline-none "
+            "selection:bg-primary selection:text-primary-foreground")
       ->attr("type", "text")
       ->aria("label", "New name")
       ->value(m->rename.text.str())
@@ -191,7 +191,7 @@ inline u32 pointer_row(VirtualListHandle list, const Event& e) {
   return r == kNoIndex ? kNoRow : r;
 }
 
-inline Node* name_cell(Ui& ui, Model* m, const FolderView* v, u32 r, bool cut) {
+inline Node* name_cell(Model* m, const FolderView* v, u32 r, bool cut) {
   const fs::Entry* e = v->row(r);
   bool dir = e->is_dir();
   bool drop = dir && m->drop_row == r && m->drop_view == v->id;
@@ -199,11 +199,11 @@ inline Node* name_cell(Ui& ui, Model* m, const FolderView* v, u32 r, bool cut) {
   KindIcon ki = kind_icon(dir ? fs::FileKind::Folder : fs::file_type(scratch(), e->name(), dir).kind);
   if (drop) ki.icon = icons::FolderOpen;
   bool renaming = m->rename.active && m->rename.view_id == v->id && r == v->cursor;
-  Node* icon = ui.icon(cut ? Str(ui.fmt("%.*s %.*s", (int)ki.classes.len(), ki.classes.ptr, (int)kCutIcon.len(), kCutIcon.ptr))
-                           : ki.classes,
-                       ki.icon);
-  return ui.fragment(icon, renaming ? ui.c(RenameField, RenameProps{m})->key(1)
-                                    : ui.text(drop ? kDropText : kCellText, e->name()));
+  Node* ic = icon(cut ? Str(fmt("%.*s %.*s", (int)ki.classes.len(), ki.classes.ptr, (int)kCutIcon.len(), kCutIcon.ptr))
+                      : ki.classes,
+                  ki.icon);
+  return fragment(ic, renaming ? component(RenameField, RenameProps{m})->key(1)
+                               : txt(drop ? kDropText : kCellText, e->name()));
 }
 
 #ifdef IW_FILES_COUNT_CELLS
@@ -211,7 +211,7 @@ inline Node* name_cell(Ui& ui, Model* m, const FolderView* v, u32 r, bool cut) {
 inline u64 g_cell_renders = 0;
 #endif
 
-inline Node* file_cell(Ui& ui, Model* m, u32 r, u32 c) {
+inline Node* file_cell(Model* m, u32 r, u32 c) {
 #ifdef IW_FILES_COUNT_CELLS
   g_cell_renders++;
 #endif
@@ -219,18 +219,18 @@ inline Node* file_cell(Ui& ui, Model* m, u32 r, u32 c) {
   if (!v || r >= v->count()) return nullptr;
   const fs::Entry* e = v->row(r);
   switch ((Column)c) {
-    case Column::Name: return name_cell(ui, m, v, r, v->row_marks(r) & MarkCut);
+    case Column::Name: return name_cell(m, v, r, v->row_marks(r) & MarkCut);
     case Column::Modified: {
       ArenaScope scope(scratch());
-      return ui.text(kCellText, ui.str(format_time(scratch(), e->modified)));
+      return txt(kCellText, str(format_time(scratch(), e->modified)));
     }
-    case Column::Type: return ui.text(kCellText, fs::system_type_name(e->name(), e->is_dir()));
+    case Column::Type: return txt(kCellText, fs::system_type_name(e->name(), e->is_dir()));
     case Column::Size: {
       // Folders keep an empty text element: a recycled row moving between a file and a folder
       // creates and destroys nothing.
-      if (e->is_dir()) return ui.text(kCellText, Str());
+      if (e->is_dir()) return txt(kCellText, Str());
       ArenaScope scope(scratch());
-      return ui.text(kCellText, ui.str(format_size(scratch(), e->size)));
+      return txt(kCellText, str(format_size(scratch(), e->size)));
     }
     default: return nullptr;
   }
@@ -330,18 +330,18 @@ struct AppliedScroll {
   }
 };
 
-inline Node* FileList(Ui& ui) {
-  Model* m = use_model(ui, ChangedRows | ChangedSelection | ChangedScroll | ChangedSettings | ChangedEdit | ChangedTabs |
-                               ChangedNav | ChangedFocus);
+inline Node* FileList() {
+  Model* m = use_model(ChangedRows | ChangedSelection | ChangedScroll | ChangedSettings | ChangedEdit | ChangedTabs |
+                       ChangedNav | ChangedFocus);
   FolderView* v = active_view(m);
-  VirtualListHandle list = use_virtual_list(ui);
-  Ref<FileColumns> columns = ui.use_ref(file_columns(m->settings));
+  VirtualListHandle list = use_virtual_list();
+  Ref<FileColumns> columns = use_ref(file_columns(m->settings));
   for (u32 c = 0; c < (u32)Column::Count; c++) columns.get().c[c].width = m->settings.widths[c];
-  Ref<AppliedScroll> applied = ui.use_ref(AppliedScroll{});
-  Ref<RowPress> press = ui.use_ref(RowPress{});
-  Document* doc = ui.document();
-  ListLink* link = ui.use_context(kAppCtx).link;
-  ui.use_layout_effect(
+  Ref<AppliedScroll> applied = use_ref(AppliedScroll{});
+  Ref<RowPress> press = use_ref(RowPress{});
+  Document* doc = document();
+  ListLink* link = use_context(kAppCtx).link;
+  use_layout_effect(
       [link, list] {
         if (link) {
           link->list = list;
@@ -355,7 +355,7 @@ inline Node* FileList(Ui& ui) {
   // The model moves the scroll (cursor into view, a restored position, a filter at the top): apply
   // it after layout.
   u32 view_id = v ? v->id : 0, seq = v ? v->scroll_seq : 0;
-  ui.use_layout_effect(
+  use_layout_effect(
       [m, list, applied] {
         FolderView* fv = active_view(m);
         if (!fv || !list.scroller()) return;
@@ -371,7 +371,7 @@ inline Node* FileList(Ui& ui) {
       view_id, seq);
   // Focus requests (an edit ended, Escape in the filter).
   u32 focus_seq = m->focus_list_seq;
-  ui.use_layout_effect(
+  use_layout_effect(
       [list, focus_seq] {
         if (focus_seq) list.focus();
       },
@@ -386,47 +386,47 @@ inline Node* FileList(Ui& ui) {
   Node* empty = nullptr;
   if (v) {
     Str text = v->phase == Phase::Listing  ? Str()
-               : v->phase == Phase::Failed ? ui.fmt("Cannot list this folder: %.*s", (int)fs::error_text(v->error).len(),
-                                                    fs::error_text(v->error).ptr)
+               : v->phase == Phase::Failed ? fmt("Cannot list this folder: %.*s", (int)fs::error_text(v->error).len(),
+                                                 fs::error_text(v->error).ptr)
                : m->filter.len()          ? Str("No items match the filter")
                                            : Str("This folder is empty");
-    empty = ui.text("pointer-events-none absolute inset-x-0 top-12 text-center text-sm text-muted-foreground", text);
+    empty = txt("pointer-events-none absolute inset-x-0 top-12 text-center text-sm text-muted-foreground", text);
     if (n || !text.len()) empty->attr("hidden", "");
   }
 
   Node* table = VirtualTable(
-      ui, {.columns = Slice<const TableColumn>(columns.get().c, (u32)Column::Count),
-           .count = n,
-           .row_height = kRowH,
-           .cell = [m](Ui& ui, u32 r, u32 c) { return file_cell(ui, m, r, c); },
-           .key =
-               [m](u32 r) -> u64 {
-                 FolderView* fv = active_view(m);
-                 return fv && r < fv->count() ? (u64)(uintptr_t)fv->row(r) : r;
-               },
-           .version = version,
-           .row_state =
-               [m](u32 r) -> u32 {
-                 FolderView* fv = active_view(m);
-                 if (!fv || r >= fv->count()) return 0;
-                 u8 marks = fv->row_marks(r);
-                 return ((marks & MarkSelected) ? kRowStateSelected : 0u) | (r == fv->cursor ? kRowStateCursor : 0u) |
-                        ((marks & MarkCut) ? kRowStateCut : 0u) |
-                        (r == m->drop_row && fv->id == m->drop_view ? kRowStateDrop : 0u);
-               },
-           .row_state_version = m->marks_seq,
-           .handle = list,
-           .sort_column = sort_column(sort),
-           .sort_direction = sort.descending ? SortDirection::Descending : SortDirection::Ascending,
-           .multiple = true,
-           .on_sort = [m](u32 c) { sort_by_column(m, (Column)c); },
-           .on_resize = [m](u32 c, f32 w) { set_column_width(m, (Column)c, w); },
-           .on_scroll = [m, list, applied] { applied.get().read_offset(m, list); },
-           .classes = "min-h-0 flex-1 px-1",
-           .row_classes = kRowClasses,
-           .aria_label = "Files"});
+      {.columns = Slice<const TableColumn>(columns.get().c, (u32)Column::Count),
+       .count = n,
+       .row_height = kRowH,
+       .cell = [m](u32 r, u32 c) { return file_cell(m, r, c); },
+       .key =
+           [m](u32 r) -> u64 {
+             FolderView* fv = active_view(m);
+             return fv && r < fv->count() ? (u64)(uintptr_t)fv->row(r) : r;
+           },
+       .version = version,
+       .row_state =
+           [m](u32 r) -> u32 {
+             FolderView* fv = active_view(m);
+             if (!fv || r >= fv->count()) return 0;
+             u8 marks = fv->row_marks(r);
+             return ((marks & MarkSelected) ? kRowStateSelected : 0u) | (r == fv->cursor ? kRowStateCursor : 0u) |
+                    ((marks & MarkCut) ? kRowStateCut : 0u) |
+                    (r == m->drop_row && fv->id == m->drop_view ? kRowStateDrop : 0u);
+           },
+       .row_state_version = m->marks_seq,
+       .handle = list,
+       .sort_column = sort_column(sort),
+       .sort_direction = sort.descending ? SortDirection::Descending : SortDirection::Ascending,
+       .multiple = true,
+       .on_sort = [m](u32 c) { sort_by_column(m, (Column)c); },
+       .on_resize = [m](u32 c, f32 w) { set_column_width(m, (Column)c, w); },
+       .on_scroll = [m, list, applied] { applied.get().read_offset(m, list); },
+       .classes = "min-h-0 flex-1 px-1",
+       .row_classes = kRowClasses,
+       .aria_label = "Files"});
 
-  return ui.div("relative flex min-h-0 min-w-0 flex-1 flex-col", table, empty)
+  return div("relative flex min-h-0 min-w-0 flex-1 flex-col", table, empty)
       ->on(EventType::Scroll, [m, list, applied](Event& e) {
         FolderView* fv = active_view(m);
         if (!fv || e.target != list.scroller()) return;

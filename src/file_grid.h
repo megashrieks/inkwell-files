@@ -211,28 +211,28 @@ constexpr Str kPill =
 constexpr Str kPillMuted = "text-muted-foreground";
 
 // "PDF" for "report.pdf": the extension upper-cased, for a pill.
-inline Str ext_label(Ui& ui, Str ext) {
+inline Str ext_label(Str ext) {
   usize n = min<usize>(ext.len(), 12);
-  char* s = ui.alloc<char>(n ? n : 1);
+  char* s = alloc<char>(n ? n : 1);
   for (usize i = 0; i < n; i++) s[i] = (ext[i] >= 'a' && ext[i] <= 'z') ? (char)(ext[i] - 32) : ext[i];
   return Str(s, n);
 }
 
-inline Node* file_art(Ui& ui, const FolderView* v, const fs::Entry* e, const KindTint& tint, bool preview, bool cut = false) {
+inline Node* file_art(const FolderView* v, const fs::Entry* e, const KindTint& tint, bool preview, bool cut = false) {
   if (e && !(e->flags & (fs::EntryDir | fs::EntrySpecial | fs::EntryLink | fs::EntryJunction | fs::EntryOffline)) &&
       (!(e->flags & fs::EntryReparse) || (e->flags & fs::EntryLocalReparse))) {
     Str ext = fs::extension(e->name());
-    Str label = ext.len() == 3 || ext.len() == 4 ? ext_label(ui, ext) : Str();
+    Str label = ext.len() == 3 || ext.len() == 4 ? ext_label(ext) : Str();
     if (label == "PNG" || label == "JPG" || label == "JPEG") {
-      Str path = ui.str(fs::path_join(scratch(), v->path.str(), e->name()));
-      return img(ui, preview ? Str("size-full object-contain") : cut ? Str("size-7 rounded-none object-cover opacity-50") : Str("size-7 rounded-none object-cover"), path)
-          ->data("src-version", ui.fmt("%llu:%lld", (unsigned long long)e->size, (long long)e->modified));
+      Str path = str(fs::path_join(scratch(), v->path.str(), e->name()));
+      return img(preview ? Str("size-full object-contain") : cut ? Str("size-7 rounded-none object-cover opacity-50") : Str("size-7 rounded-none object-cover"), path)
+          ->data("src-version", fmt("%llu:%lld", (unsigned long long)e->size, (long long)e->modified));
     }
   }
-  return ui.icon(preview ? Str("stroke-[1.5]") : cut ? kCutIcon : Str(), tint.icon);
+  return icon(preview ? Str("stroke-[1.5]") : cut ? kCutIcon : Str(), tint.icon);
 }
 
-inline Node* grid_tile(Ui& ui, const GridLayout& l, const FolderView* v, u32 r) {
+inline Node* grid_tile(const GridLayout& l, const FolderView* v, u32 r) {
   Model* m = l.m;
   const fs::Entry* e = v->row(r);
   bool dir = e->is_dir();
@@ -244,26 +244,26 @@ inline Node* grid_tile(Ui& ui, const GridLayout& l, const FolderView* v, u32 r) 
   KindTint tint = kind_tint(dir ? fs::FileKind::Folder : type.kind);
   if (drop) tint.icon = icons::FolderOpen;
   Str ext = dir ? Str() : fs::extension(e->name());
-  Str when = short_time(ui, e->modified, l.rc);
+  Str when = short_time(e->modified, l.rc);
   Str size = dir ? Str() : format_size(scratch(), e->size);
-  Str pill_classes = ui.fmt("%.*s %.*s", (int)kPill.len(), kPill.ptr, (int)tint.text.len(), tint.text.ptr);
-  Node* extension = ext.len() ? ui.el(Tag::Span, pill_classes, ext_label(ui, ext)) : nullptr;
-  Node* tile = ui.div(
+  Str pill_classes = fmt("%.*s %.*s", (int)kPill.len(), kPill.ptr, (int)tint.text.len(), tint.text.ptr);
+  Node* extension = ext.len() ? el(Tag::Span, pill_classes, ext_label(ext)) : nullptr;
+  Node* tile = div(
       kTile,
-      ui.div("flex min-w-0 items-center gap-2", ui.div(ui.fmt("%.*s %.*s", (int)kTileIcon.len(), kTileIcon.ptr,
-                                                              (int)tint.tile.len(), tint.tile.ptr),
-                                                      file_art(ui, v, e, tint, false, (marks & MarkCut) != 0)),
-             ui.div("flex min-w-0 flex-1 flex-col",
-                    renaming ? ui.c(RenameField, RenameProps{m})->key(1)
-                             : ui.text("truncate text-xs leading-4 font-medium", e->name()),
-                    ui.text("truncate text-[11px] leading-3.5 text-muted-foreground", ui.str(type.name)))),
-      ui.div("flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground", extension,
-             ui.text("min-w-0 truncate tabular-nums", ui.str(when)), ui.div("flex-1"),
-             size.len() ? ui.text("shrink-0 tabular-nums", ui.str(size)) : nullptr));
-  tile->data("row", ui.fmt("%u", r))
+      div("flex min-w-0 items-center gap-2", div(fmt("%.*s %.*s", (int)kTileIcon.len(), kTileIcon.ptr,
+                                                     (int)tint.tile.len(), tint.tile.ptr),
+                                                 file_art(v, e, tint, false, (marks & MarkCut) != 0)),
+          div("flex min-w-0 flex-1 flex-col",
+              renaming ? component(RenameField, RenameProps{m})->key(1)
+                       : txt("truncate text-xs leading-4 font-medium", e->name()),
+              txt("truncate text-[11px] leading-3.5 text-muted-foreground", str(type.name)))),
+      div("flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground", extension,
+          txt("min-w-0 truncate tabular-nums", str(when)), div("flex-1"),
+          size.len() ? txt("shrink-0 tabular-nums", str(size)) : nullptr));
+  tile->data("row", fmt("%u", r))
       ->role("option")
       ->aria("selected", (marks & MarkSelected) ? Str("true") : Str("false"))
-      ->aria("label", ui.str(e->name()));
+      ->aria("label", str(e->name()));
   if (marks & MarkSelected) tile->data("state", "selected");
   if (r == v->cursor) tile->data("cursor", Str());
   if (marks & MarkCut) tile->data("cut", Str());
@@ -271,24 +271,24 @@ inline Node* grid_tile(Ui& ui, const GridLayout& l, const FolderView* v, u32 r) 
   return tile;
 }
 
-inline Node* grid_line(Ui& ui, const GridLayout& l, u32 line) {
+inline Node* grid_line(const GridLayout& l, u32 line) {
   FolderView* v = active_view(l.m);
-  if (!v || !l.groups) return ui.div("h-px");
+  if (!v || !l.groups) return div("h-px");
   u32 i = grid_group_of_line(l, line);
   const GridGroup& g = l.g[i];
   if (line == l.first[i]) {
     ArenaScope scope(scratch());
-    return ui.div("flex items-center gap-1.5 bg-background px-4 pt-3 pb-1.5", ui.div(grid_group_dot(g.kind)),
-                  ui.text("text-xs leading-4 font-semibold", grid_group_label(g.kind)),
-                  ui.text("text-[11px] text-muted-foreground tabular-nums", ui.str(format_count(scratch(), g.count))))
+    return div("flex items-center gap-1.5 bg-background px-4 pt-3 pb-1.5", div(grid_group_dot(g.kind)),
+               txt("text-xs leading-4 font-semibold", grid_group_label(g.kind)),
+               txt("text-[11px] text-muted-foreground tabular-nums", str(format_count(scratch(), g.count))))
         ->role("heading");
   }
   u32 from = g.start + (line - l.first[i] - 1) * l.cols, to = min(from + l.cols, g.start + g.count);
-  Node** kids = ui.alloc<Node*>(l.cols);
+  Node** kids = alloc<Node*>(l.cols);
   u32 k = 0;
-  for (u32 r = from; r < to; r++) kids[k++] = grid_tile(ui, l, v, r);
-  while (k < l.cols) kids[k++] = ui.div(kTileFiller);
-  return ui.div("flex gap-2 px-4 pb-2", Slice<Node*>(kids, k))->role("presentation");
+  for (u32 r = from; r < to; r++) kids[k++] = grid_tile(l, v, r);
+  while (k < l.cols) kids[k++] = div(kTileFiller);
+  return div("flex gap-2 px-4 pb-2", Slice<Node*>(kids, k))->role("presentation");
 }
 
 // The keys of the focused grid: the arrows, Page Up and Page Down in two dimensions, Home, End, the
@@ -342,37 +342,37 @@ inline void grid_key(Model* m, VirtualListHandle list, const GridLayout& l, Even
 
 // The empty grid: a folder with nothing in it, no matches, an error. FileGrid keeps it mounted,
 // hidden while cards show or the folder is being listed.
-inline Node* grid_empty(Ui& ui, Model* m, const FolderView* v) {
+inline Node* grid_empty(Model* m, const FolderView* v) {
   Str title, line;
-  IconId icon = icons::FolderOpen;
+  IconId ic = icons::FolderOpen;
   bool create = false;
   if (v->phase == Phase::Failed) {
-    title = ui.fmt("Cannot list this folder: %.*s", (int)fs::error_text(v->error).len(), fs::error_text(v->error).ptr);
+    title = fmt("Cannot list this folder: %.*s", (int)fs::error_text(v->error).len(), fs::error_text(v->error).ptr);
     line = "Check that it still exists and that you can open it.";
-    icon = icons::FolderClosed;
+    ic = icons::FolderClosed;
   } else if (m->filter.len()) {
     title = "No items match the filter";
     line = "Try fewer letters, or clear the search.";
-    icon = icons::FolderSearch;
+    ic = icons::FolderSearch;
   } else {
     title = "This folder is empty";
     line = "Drop files here, paste with Ctrl+V, or start with a folder.";
     create = true;
   }
-  return ui.div("pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-6 pb-16",
-                ui.div("mb-3 flex size-14 items-center justify-center rounded-none border border-border bg-card text-primary-text "
-                       "[&_svg]:size-6",
-                       ui.icon("", icon)),
-                ui.text("text-base font-semibold", title),
-                ui.text("max-w-96 text-center text-sm text-muted-foreground", line),
-                create ? ui.el(Tag::Button,
-                               "pointer-events-auto mt-4 inline-flex h-8 items-center gap-2 rounded-none border border-input bg-background px-3 "
-                               "text-sm font-semibold outline-none transition-colors hover:border-primary-text hover:bg-primary-text/10 "
-                               "hover:text-primary-text active:bg-primary-text/15 focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-4",
-                               ui.icon("", icons::FolderPlus), "New folder")
-                             ->tab_index(-1)
-                             ->on_click([m] { new_folder(m); })
-                       : nullptr)
+  return div("pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-6 pb-16",
+             div("mb-3 flex size-14 items-center justify-center rounded-none border border-border bg-card text-primary-text "
+                 "[&_svg]:size-6",
+                 icon("", ic)),
+             txt("text-base font-semibold", title),
+             txt("max-w-96 text-center text-sm text-muted-foreground", line),
+             create ? el(Tag::Button,
+                         "pointer-events-auto mt-4 inline-flex h-8 items-center gap-2 rounded-none border border-input bg-background px-3 "
+                         "text-sm font-semibold outline-none transition-colors hover:border-primary-text hover:bg-primary-text/10 "
+                         "hover:text-primary-text active:bg-primary-text/15 focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-4",
+                         icon("", icons::FolderPlus), "New folder")
+                          ->tab_index(-1)
+                          ->on_click([m] { new_folder(m); })
+                    : nullptr)
       ->test_id("empty-state");
 }
 
@@ -381,19 +381,19 @@ struct GridApplied {
   u32 view = 0, seq = 0, cursor = kNoRow, cols = 0;
 };
 
-inline Node* FileGrid(Ui& ui) {
-  Model* m = use_model(ui, ChangedRows | ChangedSelection | ChangedScroll | ChangedSettings | ChangedEdit | ChangedTabs |
-                               ChangedNav | ChangedFocus);
+inline Node* FileGrid() {
+  Model* m = use_model(ChangedRows | ChangedSelection | ChangedScroll | ChangedSettings | ChangedEdit | ChangedTabs |
+                       ChangedNav | ChangedFocus);
   FolderView* v = active_view(m);
-  VirtualListHandle list = use_virtual_list(ui);
-  StateHandle<u32> cols = ui.use_state(0u);
-  Ref<GridLayout> layout = ui.use_ref(GridLayout{});
-  Ref<GridApplied> applied = ui.use_ref(GridApplied{});
-  Ref<RowPress> press = ui.use_ref(RowPress{});
-  Ref<Element*> box = ui.use_ref<Element*>(nullptr);
-  Document* doc = ui.document();
-  ListLink* link = ui.use_context(kAppCtx).link;
-  ui.use_layout_effect(
+  VirtualListHandle list = use_virtual_list();
+  StateHandle<u32> cols = use_state(0u);
+  Ref<GridLayout> layout = use_ref(GridLayout{});
+  Ref<GridApplied> applied = use_ref(GridApplied{});
+  Ref<RowPress> press = use_ref(RowPress{});
+  Ref<Element*> box = use_ref<Element*>(nullptr);
+  Document* doc = document();
+  ListLink* link = use_context(kAppCtx).link;
+  use_layout_effect(
       [link, list] {
         if (link) {
           link->list = list;
@@ -402,7 +402,7 @@ inline Node* FileGrid(Ui& ui) {
       },
       (u64)(uintptr_t)link);
   // The columns that fit the width.
-  ui.use_layout_effect([box, cols] {
+  use_layout_effect([box, cols] {
     Element* el = box.get();
     if (!el) return;
     auto fit = [cols](Element* e) {
@@ -422,7 +422,7 @@ inline Node* FileGrid(Ui& ui) {
   // The cursor in view (the model's scroll requests are the list's): on a move, a view shown, a
   // width change; a request without a cursor (a filter, a folder opened) goes to the top.
   u32 view_id = v ? v->id : 0, seq = v ? v->scroll_seq : 0, cursor = v ? v->cursor : kNoRow;
-  ui.use_layout_effect(
+  use_layout_effect(
       [m, list, layout, applied] {
         FolderView* fv = active_view(m);
         if (!fv || !list.scroller()) return;
@@ -440,7 +440,7 @@ inline Node* FileGrid(Ui& ui) {
       },
       view_id, seq, cursor, l.cols);
   u32 focus_seq = m->focus_list_seq;
-  ui.use_layout_effect(
+  use_layout_effect(
       [list, focus_seq] {
         if (focus_seq) list.focus();
       },
@@ -453,39 +453,39 @@ inline Node* FileGrid(Ui& ui) {
   version = hash_combine(version, ((u64)m->drop_view << 32) | (u64)m->drop_row);
   version = hash_combine(version, (u64)(rc.today / 1000000000ll));
 
-  Node* grid = VirtualList(ui, {.count = l.lines,
-                                .keyboard = false,
-                                .row = [layout](Ui& ui, u32 i) { return grid_line(ui, layout.get(), i); },
-                                .key =
-                                    [layout](u32 i) -> u64 {
-                                      const GridLayout& gl = layout.get();
-                                      FolderView* fv = active_view(gl.m);
-                                      if (!fv || !gl.groups) return i;
-                                      u32 g = grid_group_of_line(gl, i);
-                                      if (i == gl.first[g]) return 0x100 + (u64)gl.g[g].kind;
-                                      u32 r = gl.g[g].start + (i - gl.first[g] - 1) * gl.cols;
-                                      return r < fv->count() ? (u64)(uintptr_t)fv->row(r) : i;
-                                    },
-                                .estimate = 86,
-                                .overscan = 0,
-                                .padding_top = 4,
-                                .padding_bottom = 16,
-                                .version = version,
-                                .classes = "min-h-0 flex-1 outline-none",
-                                .handle = list,
-                                .group_header =
-                                    [layout](u32 i) -> u32 {
-                                      const GridLayout& gl = layout.get();
-                                      return gl.groups ? gl.first[grid_group_of_line(gl, i)] : kNoIndex;
-                                    },
-                                .role = "listbox",
-                                .aria_label = "Files"});
+  Node* grid = VirtualList({.count = l.lines,
+                            .keyboard = false,
+                            .row = [layout](u32 i) { return grid_line(layout.get(), i); },
+                            .key =
+                                [layout](u32 i) -> u64 {
+                                  const GridLayout& gl = layout.get();
+                                  FolderView* fv = active_view(gl.m);
+                                  if (!fv || !gl.groups) return i;
+                                  u32 g = grid_group_of_line(gl, i);
+                                  if (i == gl.first[g]) return 0x100 + (u64)gl.g[g].kind;
+                                  u32 r = gl.g[g].start + (i - gl.first[g] - 1) * gl.cols;
+                                  return r < fv->count() ? (u64)(uintptr_t)fv->row(r) : i;
+                                },
+                            .estimate = 86,
+                            .overscan = 0,
+                            .padding_top = 4,
+                            .padding_bottom = 16,
+                            .version = version,
+                            .classes = "min-h-0 flex-1 outline-none",
+                            .handle = list,
+                            .group_header =
+                                [layout](u32 i) -> u32 {
+                                  const GridLayout& gl = layout.get();
+                                  return gl.groups ? gl.first[grid_group_of_line(gl, i)] : kNoIndex;
+                                },
+                            .role = "listbox",
+                            .aria_label = "Files"});
 
   // The empty folder's message stays mounted, hidden while cards show: a filter that matches
   // nothing, then something again, mounts and unmounts nothing.
-  Node* empty = v ? grid_empty(ui, m, v) : nullptr;
+  Node* empty = v ? grid_empty(m, v) : nullptr;
   if (v && (n || v->phase == Phase::Listing)) empty->attr("hidden", "");
-  return ui.div("relative flex min-h-0 min-w-0 flex-1 flex-col", grid, empty)
+  return div("relative flex min-h-0 min-w-0 flex-1 flex-col", grid, empty)
       ->ref(box)
       ->test_id("file-grid")
       ->on_pointer_down([m, list, press](Event& e) {
@@ -556,35 +556,35 @@ struct PropRow {
   Node* editor = nullptr;
 };
 
-inline Node* prop_grid(Ui& ui, Slice<const PropRow> rows) {
-  Node** kids = ui.alloc<Node*>(rows.len);
+inline Node* prop_grid(Slice<const PropRow> rows) {
+  Node** kids = alloc<Node*>(rows.len);
   u32 k = 0;
   for (const PropRow& r : rows)
     if (r.value.len() || r.editor)
-      kids[k++] = ui.div("flex min-w-0 items-baseline gap-2 text-xs leading-4",
-                         ui.text("w-14 shrink-0 text-muted-foreground lg:w-20", r.label),
-                         r.editor ? r.editor : ui.text("min-w-0 flex-1 truncate tabular-nums", r.value)->attr("title", r.value));
-  return ui.div("flex flex-col gap-1.5", Slice<Node*>(kids, k));
+      kids[k++] = div("flex min-w-0 items-baseline gap-2 text-xs leading-4",
+                      txt("w-14 shrink-0 text-muted-foreground lg:w-20", r.label),
+                      r.editor ? r.editor : txt("min-w-0 flex-1 truncate tabular-nums", r.value)->attr("title", r.value));
+  return div("flex flex-col gap-1.5", Slice<Node*>(kids, k));
 }
 
 // A section with a heading that folds it.
-inline Node* pane_section(Ui& ui, Str title, bool open, Fn<void()> toggle, Node* body) {
-  return ui.div("flex flex-col gap-2 border-t pt-3",
-                ui.el(Tag::Button,
-                      "flex w-full items-center gap-1.5 text-[11px] font-semibold tracking-wide text-muted-foreground "
-                      "uppercase outline-none hover:text-foreground focus-visible:text-foreground [&_svg]:size-3.5",
-                      ui.icon("", open ? icons::ChevronDown : icons::ChevronRight), title)
-                    ->aria("expanded", open ? Str("true") : Str("false"))
-                    ->tab_index(-1)
-                    ->on_click(toggle),
-                open ? body : nullptr)
+inline Node* pane_section(Str title, bool open, Fn<void()> toggle, Node* body) {
+  return div("flex flex-col gap-2 border-t pt-3",
+             el(Tag::Button,
+                "flex w-full items-center gap-1.5 text-[11px] font-semibold tracking-wide text-muted-foreground "
+                "uppercase outline-none hover:text-foreground focus-visible:text-foreground [&_svg]:size-3.5",
+                icon("", open ? icons::ChevronDown : icons::ChevronRight), title)
+                 ->aria("expanded", open ? Str("true") : Str("false"))
+                 ->tab_index(-1)
+                 ->on_click(toggle),
+             open ? body : nullptr)
       ->role("group")
       ->aria("label", title);
 }
 
-inline Node* PreviewPane(Ui& ui) {
-  Model* m = use_model(ui, ChangedRows | ChangedSelection | ChangedTabs | ChangedNav | ChangedSettings | ChangedPlaces);
-  StateHandle<u32> folded = ui.use_state(0u);  // bit 0: details, bit 1: activity
+inline Node* PreviewPane() {
+  Model* m = use_model(ChangedRows | ChangedSelection | ChangedTabs | ChangedNav | ChangedSettings | ChangedPlaces);
+  StateHandle<u32> folded = use_state(0u);  // bit 0: details, bit 1: activity
   if (!m->settings.preview) return nullptr;
   FolderView* v = active_view(m);
   Recency rc = recency_now();
@@ -601,37 +601,37 @@ inline Node* PreviewPane(Ui& ui) {
     bool dir = e->is_dir();
     fs::FileType type = fs::file_type(scratch(), e->name(), dir);
     tint = kind_tint(dir ? fs::FileKind::Folder : type.kind);
-    kind_label = dir ? Str("Folder") : ui.str(type.name);
-    title = ui.str(e->name());
+    kind_label = dir ? Str("Folder") : str(type.name);
+    title = str(e->name());
     Str ext = dir ? Str() : fs::extension(e->name());
-    Str pill = ui.fmt("%.*s %.*s", (int)kPill.len(), kPill.ptr, (int)tint.text.len(), tint.text.ptr);
-    pills = ui.div("flex flex-wrap items-center gap-1.5",
-                   ext.len() ? ui.el(Tag::Span, pill, ext_label(ui, ext)) : nullptr,
-                   (e->flags & fs::EntryHidden) ? ui.el(Tag::Span, class_literals::joined<kPill, kPillMuted>, "Hidden") : nullptr,
-                   (e->flags & fs::EntryReadonly) ? ui.el(Tag::Span, class_literals::joined<kPill, kPillMuted>, "Read only")
-                                                  : nullptr,
-                   (v->row_marks(v->cursor) & MarkCut) ? ui.el(Tag::Span, class_literals::joined<kPill, kPillMuted>, "Cut")
-                                                       : nullptr);
+    Str pill = fmt("%.*s %.*s", (int)kPill.len(), kPill.ptr, (int)tint.text.len(), tint.text.ptr);
+    pills = div("flex flex-wrap items-center gap-1.5",
+                ext.len() ? el(Tag::Span, pill, ext_label(ext)) : nullptr,
+                (e->flags & fs::EntryHidden) ? el(Tag::Span, class_literals::joined<kPill, kPillMuted>, "Hidden") : nullptr,
+                (e->flags & fs::EntryReadonly) ? el(Tag::Span, class_literals::joined<kPill, kPillMuted>, "Read only")
+                                               : nullptr,
+                (v->row_marks(v->cursor) & MarkCut) ? el(Tag::Span, class_literals::joined<kPill, kPillMuted>, "Cut")
+                                                    : nullptr);
     Str size = dir ? Str() : format_size(scratch(), e->size);
     Str bytes = dir || e->size < 1024 ? Str() : format_count(scratch(), e->size);
     details[0] = {"Kind", kind_label};
-    details[1] = {"Size", dir ? Str() : bytes.len() ? ui.fmt("%.*s (%.*s bytes)", (int)size.len(), size.ptr, (int)bytes.len(), bytes.ptr)
-                                                  : ui.str(size)};
-    details[2] = {"Location", place_relative(ui, m->places, v->path.str())};
-    activity[0] = {"Modified", e->modified ? ui.str(format_time(scratch(), e->modified)) : Str()};
-    activity[1] = {"Created", e->created ? ui.str(format_time(scratch(), e->created)) : Str()};
-    activity[2] = {"Opened", e->accessed ? ui.str(format_time(scratch(), e->accessed)) : Str()};
-    subtitle = short_time(ui, e->modified, rc);
+    details[1] = {"Size", dir ? Str() : bytes.len() ? fmt("%.*s (%.*s bytes)", (int)size.len(), size.ptr, (int)bytes.len(), bytes.ptr)
+                                                    : str(size)};
+    details[2] = {"Location", place_relative(m->places, v->path.str())};
+    activity[0] = {"Modified", e->modified ? str(format_time(scratch(), e->modified)) : Str()};
+    activity[1] = {"Created", e->created ? str(format_time(scratch(), e->created)) : Str()};
+    activity[2] = {"Opened", e->accessed ? str(format_time(scratch(), e->accessed)) : Str()};
+    subtitle = short_time(e->modified, rc);
   } else if (v && v->selection.count > 1) {
     tint = kind_tint(fs::FileKind::Folder);
     tint.icon = icons::Files;
     kind_label = "Selection";
-    title = ui.fmt("%u items", v->selection.count);
+    title = fmt("%u items", v->selection.count);
     u32 files = v->selection.count - v->selection.folders;
-    details[0] = {"Folders", v->selection.folders ? ui.str(format_count(scratch(), v->selection.folders)) : Str("None")};
-    details[1] = {"Files", files ? ui.str(format_count(scratch(), files)) : Str("None")};
-    details[2] = {"Size", files ? ui.str(format_size(scratch(), v->selection.bytes)) : Str()};
-    details[3] = {"Location", place_relative(ui, m->places, v->path.str())};
+    details[0] = {"Folders", v->selection.folders ? str(format_count(scratch(), v->selection.folders)) : Str("None")};
+    details[1] = {"Files", files ? str(format_count(scratch(), files)) : Str("None")};
+    details[2] = {"Size", files ? str(format_size(scratch(), v->selection.bytes)) : Str()};
+    details[3] = {"Location", place_relative(m->places, v->path.str())};
     subtitle = "Selected together";
   } else if (v) {
     tint = kind_tint(fs::FileKind::Folder);
@@ -639,43 +639,43 @@ inline Node* PreviewPane(Ui& ui) {
     Str name = fs::path_name(v->path.str());
     for (const Place& p : m->places)
       if (same_path(p.path.str(), v->path.str())) name = p.name.str();
-    title = name.len() ? ui.str(name) : ui.str(v->path.str());
-    details[0] = {"Items", v->phase == Phase::Listing ? Str("Counting...") : ui.str(format_count(scratch(), n))};
-    details[1] = {"Location", place_relative(ui, m->places, v->path.str())};
+    title = name.len() ? str(name) : str(v->path.str());
+    details[0] = {"Items", v->phase == Phase::Listing ? Str("Counting...") : str(format_count(scratch(), n))};
+    details[1] = {"Location", place_relative(m->places, v->path.str())};
     subtitle = "Select an item to see its details";
   }
   u32 f = folded.get();
-  Node* head = ui.div(
+  Node* head = div(
       "flex items-center gap-2",
-      ui.div("flex min-w-0 flex-1 items-center gap-1.5 text-xs font-medium text-primary-text [&_svg]:size-3.5",
-             ui.icon("", tint.icon), ui.text("truncate", kind_label)),
-      ui.el(Tag::Button, kIconButton, ui.icon("", icons::X))
+      div("flex min-w-0 flex-1 items-center gap-1.5 text-xs font-medium text-primary-text [&_svg]:size-3.5",
+          icon("", tint.icon), txt("truncate", kind_label)),
+      el(Tag::Button, kIconButton, icon("", icons::X))
           ->aria("label", "Hide preview")
           ->tab_index(-1)
           ->on_click([m] { set_preview(m, false); }));
-  Node* hero = ui.div(ui.fmt("flex h-28 shrink-0 items-center justify-center rounded-none border border-border %.*s [&_svg]:size-10",
-                             (int)tint.tile.len(), tint.tile.ptr),
-                      file_art(ui, v, e, tint, true));
-  Node* name = ui.div("flex flex-col gap-1", ui.text("text-base leading-5 font-semibold break-words", title),
-                      subtitle.len() ? ui.text("text-xs text-muted-foreground", subtitle) : nullptr, pills);
+  Node* hero = div(fmt("flex h-28 shrink-0 items-center justify-center rounded-none border border-border %.*s [&_svg]:size-10",
+                       (int)tint.tile.len(), tint.tile.ptr),
+                   file_art(v, e, tint, true));
+  Node* name = div("flex flex-col gap-1", txt("text-base leading-5 font-semibold break-words", title),
+                   subtitle.len() ? txt("text-xs text-muted-foreground", subtitle) : nullptr, pills);
   bool has_activity = activity[0].value.len() || activity[1].value.len() || activity[2].value.len();
-  return ui.el(Tag::Aside, "flex w-40 shrink-0 flex-col gap-3 overflow-y-auto border-l bg-background px-3 py-3 "
-                           "sm:w-44 lg:w-72 lg:px-4",
-               head, hero, name,
-               pane_section(ui, "Details", !(f & 1), [folded] { folded.set(folded.get() ^ 1u); },
-                            prop_grid(ui, Slice<const PropRow>(details, IW_COUNT(details)))),
-               has_activity ? pane_section(ui, "Activity", !(f & 2), [folded] { folded.set(folded.get() ^ 2u); },
-                                           prop_grid(ui, Slice<const PropRow>(activity, IW_COUNT(activity))))
-                            : nullptr)
+  return el(Tag::Aside, "flex w-40 shrink-0 flex-col gap-3 overflow-y-auto border-l bg-background px-3 py-3 "
+                        "sm:w-44 lg:w-72 lg:px-4",
+            head, hero, name,
+            pane_section("Details", !(f & 1), [folded] { folded.set(folded.get() ^ 1u); },
+                         prop_grid(Slice<const PropRow>(details, IW_COUNT(details)))),
+            has_activity ? pane_section("Activity", !(f & 2), [folded] { folded.set(folded.get() ^ 2u); },
+                                        prop_grid(Slice<const PropRow>(activity, IW_COUNT(activity))))
+                         : nullptr)
       ->role("complementary")
       ->aria("label", "Preview")
       ->test_id("preview-pane");
 }
 
 // The folder's items: the grid or the list (Settings::view).
-inline Node* FolderBody(Ui& ui) {
-  Model* m = use_model(ui, ChangedSettings);
-  return m->settings.view == ViewMode::Grid ? ui.c(FileGrid)->key(2) : ui.c(FileList)->key(1);
+inline Node* FolderBody() {
+  Model* m = use_model(ChangedSettings);
+  return m->settings.view == ViewMode::Grid ? component(FileGrid)->key(2) : component(FileList)->key(1);
 }
 
 }  // namespace files
