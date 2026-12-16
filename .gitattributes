@@ -1,0 +1,7 @@
+# Keep shell scripts, desktop entries, and pin file LF even with core.autocrlf=true.
+*.sh text eol=lf
+*.desktop text eol=lf
+INKWELL_REV text eol=lf
+*.png binary
+*.ico binary
+*.icns binary
