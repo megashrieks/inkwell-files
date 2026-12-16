@@ -54,11 +54,16 @@ Prebuilt standalone binaries are published on the [GitHub Releases](https://gith
 
 ## Building from Source
 
-The core Inkwell UI library is currently private. Place a checkout at `deps/inkwell` (at the commit recorded in `INKWELL_REV`) or point the `INKWELL_DIR` environment variable to it.
+Clone [megashrieks/inkwell](https://github.com/megashrieks/inkwell) (see the [documentation site](https://megashrieks.github.io/inkwell/)) at the commit pinned in `INKWELL_REV` into `deps/inkwell`, or set the `INKWELL_DIR` environment variable to an existing checkout:
+
+```sh
+git clone https://github.com/megashrieks/inkwell.git deps/inkwell
+git -C deps/inkwell checkout "$(cat INKWELL_REV)"
+```
 
 Requirements:
 
-- Clang 23.1.7 (`clang-cl` on Windows with Visual Studio C++ build tools and Windows SDK `fxc`, or `clang++` 23+ on Linux/macOS)
+- Clang 23.1.7 (`clang-cl` on Windows with Visual Studio C++ build tools and Windows SDK `fxc` and `rc`, or `clang++` 23+ on Linux/macOS)
 - Linux: X11 and OpenGL development headers (`libx11-dev`, `libxkbcommon-dev`, `libegl-dev`, `libgl-dev`)
 - macOS: Command Line Tools / Metal compiler (`xcrun`)
 

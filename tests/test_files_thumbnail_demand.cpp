@@ -7,8 +7,8 @@ static void thumbnail_scale_upload(bool return_to_1x) {
   Str path = dir.at("art.png");
   REQUIRE(write_file(path, thumbnail_png(64, 0)));
   ui::testing::Screen s({.viewport = {80, 80}, .pixels = true});
-  s.mount(+[](Ui& ui, const Str& path) {
-    return img(ui, "block size-8", path)->data("src-version", "1");
+  s.mount(+[](const Str& path) {
+    return img("block size-8", path)->data("src-version", "1");
   }, path);
   constexpr u64 card_bytes = 32 * 32 * 4, full_bytes = 64 * 64 * 4;
   auto warm = image_stats(&s.doc);
@@ -42,17 +42,17 @@ struct ThumbnailFitProps {
   ThumbnailFitScene initial;
 };
 
-static Node* ThumbnailFitPair(Ui& ui, const ThumbnailFitProps& p) {
+static Node* ThumbnailFitPair(const ThumbnailFitProps& p) {
   using Scene = ThumbnailFitScene;
-  auto scene = ui.use_state(p.initial);
+  auto scene = use_state(p.initial);
   *p.scene = scene;
   Scene mode = scene.get();
   Str size = mode == Scene::SmallCard ? Str("absolute left-0 top-0 size-8") : Str("absolute left-0 top-0 size-16");
-  Node* card = mode == Scene::PlainOnly ? nullptr : img(ui, size, p.card, "card")->key("card")->data("src-version", "1");
+  Node* card = mode == Scene::PlainOnly ? nullptr : img(size, p.card, "card")->key("card")->data("src-version", "1");
   Str classes = "absolute left-32 top-0 size-16 object-contain";
   if (mode == Scene::PlainOffscreen) classes = "absolute left-80 top-0 size-16 object-contain";
   if (mode == Scene::PlainEmpty) classes = "absolute left-32 top-0 size-16 p-8 object-contain";
-  return ui.div("relative h-20", card, mode == Scene::PlainRemoved ? nullptr : img(ui, classes, p.plain, "plain")->key("plain"));
+  return div("relative h-20", card, mode == Scene::PlainRemoved ? nullptr : img(classes, p.plain, "plain")->key("plain"));
 }
 
 static void thumbnail_fit_delivery(ThumbnailFitScene last) {
@@ -155,12 +155,12 @@ TEST(files_ui_thumbnail_ready_shared_preview) {
   for (u64 budget : budgets) {
     ui::testing::Screen s({.viewport = {80, 80}, .pixels = true});
     StateHandle<bool> preview;
-    s.mount(+[](Ui& ui, const Props& p) {
-      auto open = ui.use_state(false);
+    s.mount(+[](const Props& p) {
+      auto open = use_state(false);
       *p.preview = open;
-      auto art = [&](Str classes) { return img(ui, classes, p.path)->data("src-version", "1"); };
-      return ui.div("flex", art(open.get() ? Str("block size-4") : Str("block size-8")),
-                    open.get() ? art("block size-8") : nullptr);
+      auto art = [&](Str classes) { return img(classes, p.path)->data("src-version", "1"); };
+      return div("flex", art(open.get() ? Str("block size-4") : Str("block size-8")),
+                 open.get() ? art("block size-8") : nullptr);
     }, Props{path, &preview});
     REQUIRE_EQ(image_stats(&s.doc).bytes, 4096u);
     s.hold_images = true;
@@ -192,8 +192,8 @@ TEST(files_ui_thumbnail_ready_mixed_with_ordinary_image) {
   REQUIRE(write_file(paths.thumb, thumbnail_png(64, 0)));
   REQUIRE(write_file(paths.plain, thumbnail_png(64, 1)));
   ui::testing::Screen s({.viewport = {80, 80}, .pixels = true});
-  s.mount(+[](Ui& ui, const Paths& p) {
-    return ui.div("flex", img(ui, "size-8", p.thumb)->data("src-version", "1"), img(ui, "size-8", p.plain));
+  s.mount(+[](const Paths& p) {
+    return div("flex", img("size-8", p.thumb)->data("src-version", "1"), img("size-8", p.plain));
   }, paths);
   s.hold_images = true;
   s.resize({80, 80}, 2);
@@ -218,8 +218,8 @@ TEST(files_ui_thumbnail_deferred_admission) {
   ui::testing::Screen s({.viewport = {80, 80}, .scale = 2, .pixels = true});
   images_configure(&s.doc, {.budget = 64 * 64 * 4, .manual = true});
   s.hold_images = true;
-  s.mount(+[](Ui& ui, const Str& path) {
-    return img(ui, "block size-8", path)->data("src-version", "1");
+  s.mount(+[](const Str& path) {
+    return img("block size-8", path)->data("src-version", "1");
   }, path);
   images_wait(&s.doc);
   {
@@ -274,17 +274,17 @@ struct ThumbnailPlannerProps {
   StateHandle<i32>* selected;
 };
 
-static Node* ThumbnailPlanner(Ui& ui, const ThumbnailPlannerProps& p) {
-  auto selected = ui.use_state(-1);
+static Node* ThumbnailPlanner(const ThumbnailPlannerProps& p) {
+  auto selected = use_state(-1);
   *p.selected = selected;
   auto art = [&](u32 i) {
-    return img(ui, "block size-2", ui.fmt("%.*s%c%03u.png", (int)p.folder.len(), p.folder.ptr, fs::kSeparator, i))
+    return img("block size-2", fmt("%.*s%c%03u.png", (int)p.folder.len(), p.folder.ptr, fs::kSeparator, i))
         ->data("src-version", "1");
   };
-  if (selected.get() >= 0) return ui.div("flex", art((u32)selected.get()));
-  Node** kids = ui.alloc<Node*>(p.count);
+  if (selected.get() >= 0) return div("flex", art((u32)selected.get()));
+  Node** kids = alloc<Node*>(p.count);
   for (u32 i = 0; i < p.count; i++) kids[i] = art(i);
-  return ui.div("flex flex-wrap content-start", Slice<Node*>(kids, p.count));
+  return div("flex flex-wrap content-start", Slice<Node*>(kids, p.count));
 }
 
 TEST(files_ui_thumbnail_planner_work) {

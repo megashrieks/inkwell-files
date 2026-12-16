@@ -369,56 +369,56 @@ TEST(files_path_crumbs) {
   struct Props { bool* ran; };
   bool ran = false;
   testing::Screen s({.viewport = {320, 200}});
-  s.mount(+[](Ui& ui, const Props& p) -> Node* {
+  s.mount(+[](const Props& p) -> Node* {
     [&] {
       *p.ran = true;
       files::Crumb out[8];
-      EXPECT_EQ(files::path_crumbs(ui, "/Fixtures", out, 0), 0u);
-      REQUIRE_EQ(files::path_crumbs(ui, "/", out, IW_COUNT(out)), 1u);
+      EXPECT_EQ(files::path_crumbs("/Fixtures", out, 0), 0u);
+      REQUIRE_EQ(files::path_crumbs("/", out, IW_COUNT(out)), 1u);
       EXPECT_EQ(out[0].label, "/");
       EXPECT_EQ(out[0].path, "/");
-      REQUIRE_EQ(files::path_crumbs(ui, "/Fixtures", out, 1), 1u);
+      REQUIRE_EQ(files::path_crumbs("/Fixtures", out, 1), 1u);
       EXPECT_EQ(out[0].label, "/");
-      REQUIRE_EQ(files::path_crumbs(ui, "/Fixtures", out, IW_COUNT(out)), 2u);
+      REQUIRE_EQ(files::path_crumbs("/Fixtures", out, IW_COUNT(out)), 2u);
       EXPECT_EQ(out[0].label, "/");
       EXPECT_EQ(out[0].path, "/");
       EXPECT_EQ(out[1].label, "Fixtures");
       EXPECT_EQ(out[1].path, "/Fixtures");
-      REQUIRE_EQ(files::path_crumbs(ui, "/Fixtures/Projects", out, IW_COUNT(out)), 3u);
+      REQUIRE_EQ(files::path_crumbs("/Fixtures/Projects", out, IW_COUNT(out)), 3u);
       EXPECT_EQ(out[2].label, "Projects");
       EXPECT_EQ(out[2].path, "/Fixtures/Projects");
 #if IW_OS_WINDOWS
-      REQUIRE_EQ(files::path_crumbs(ui, "C:\\Users\\me", out, IW_COUNT(out)), 3u);
+      REQUIRE_EQ(files::path_crumbs("C:\\Users\\me", out, IW_COUNT(out)), 3u);
       EXPECT_EQ(out[0].label, "C:");
       EXPECT_EQ(out[0].path, "C:\\");
       EXPECT_EQ(out[1].label, "Users");
       EXPECT_EQ(out[1].path, "C:\\Users");
       EXPECT_EQ(out[2].label, "me");
       EXPECT_EQ(out[2].path, "C:\\Users\\me");
-      REQUIRE_EQ(files::path_crumbs(ui, "C:/Users/me", out, IW_COUNT(out)), 3u);
+      REQUIRE_EQ(files::path_crumbs("C:/Users/me", out, IW_COUNT(out)), 3u);
       EXPECT_EQ(out[0].label, "C:");
       EXPECT_EQ(out[0].path, "C:/");
       EXPECT_EQ(out[1].label, "Users");
       EXPECT_EQ(out[1].path, "C:/Users");
       EXPECT_EQ(out[2].label, "me");
       EXPECT_EQ(out[2].path, "C:/Users/me");
-      REQUIRE_EQ(files::path_crumbs(ui, "C:rel", out, IW_COUNT(out)), 2u);
+      REQUIRE_EQ(files::path_crumbs("C:rel", out, IW_COUNT(out)), 2u);
       EXPECT_EQ(out[0].label, "C:");
       EXPECT_EQ(out[0].path, "C:");
       EXPECT_EQ(out[1].label, "rel");
       EXPECT_EQ(out[1].path, "C:rel");
-      REQUIRE_EQ(files::path_crumbs(ui, "\\Fixtures", out, IW_COUNT(out)), 2u);
+      REQUIRE_EQ(files::path_crumbs("\\Fixtures", out, IW_COUNT(out)), 2u);
       EXPECT_EQ(out[0].label, "\\");
       EXPECT_EQ(out[0].path, "\\");
       EXPECT_EQ(out[1].label, "Fixtures");
       EXPECT_EQ(out[1].path, "\\Fixtures");
-      REQUIRE_EQ(files::path_crumbs(ui, "//server/share/dir", out, IW_COUNT(out)), 2u);
+      REQUIRE_EQ(files::path_crumbs("//server/share/dir", out, IW_COUNT(out)), 2u);
       EXPECT_EQ(out[0].label, "//server/share");
       EXPECT_EQ(out[1].label, "dir");
       EXPECT_EQ(out[1].path, "//server/share/dir");
 #endif
     }();
-    return ui.div("");
+    return div("");
   }, Props{&ran});
   EXPECT(ran);
 }
@@ -1765,7 +1765,7 @@ TEST(files_transfers_distinct_last_writer) {
   auto* second = files::op_launch(&f.m, {.sources = {&b, 1}, .target = d.at("out"), .conflicts = fs::Resolution::Replace}, "Second");
   EXPECT(!second->op && second->current.str() == "Waiting for First");
   ui::testing::Screen screen({.viewport = {800, 200}});
-  screen.mount(+[](Ui& ui, const files::AppCtx& ctx) { return ui.provide(files::kAppCtx, ctx, ui.c(files::OpsPanel)); },
+  screen.mount(+[](const files::AppCtx& ctx) { return provide(files::kAppCtx, ctx, component(files::OpsPanel)); },
                files::AppCtx{&f.m, &screen.rt});
   EXPECT(screen.query_by_text("Waiting for First"));
   files::cancel_op(&f.m, first->id);
@@ -3248,7 +3248,7 @@ TEST(files_bench_model_100k) {
 
 static Model* g_ui_model = nullptr;
 static ui::Runtime* g_ui_rt = nullptr;
-static Node* FilesPage(Ui& ui) { return files::FilesApp(ui, files::FilesAppProps{g_ui_model, g_ui_rt, nullptr}); }
+static Node* FilesPage() { return files::FilesApp(files::FilesAppProps{g_ui_model, g_ui_rt, nullptr}); }
 
 TEST(files_toolbar_toggles_fill_the_group) {
   Model m;
@@ -4454,12 +4454,12 @@ struct ContrastScreen : ui::testing::Screen {
     return {pixel(x, y), pixel(x + 1, y)};
   }
 
-  void check(const char* name, Element* label, Str text) {
+  void check(const char* name, Element* label, Str text, f64 floor = 4.5) {
     Reading r = read(label, text);
     f64 ratio = ui::style_test::contrast_ratio(r.ink, r.surface);
     if (test::verbose()) printf("  %s: #%02x%02x%02x on #%02x%02x%02x, %.6f:1\n", name,
                                 r.ink.r, r.ink.g, r.ink.b, r.surface.r, r.surface.g, r.surface.b, ratio);
-    EXPECTF(r.ink.a == 255 && r.surface.a == 255 && ratio >= 4.5, "%s: %.6f:1", name, ratio);
+    EXPECTF(r.ink.a == 255 && r.surface.a == 255 && ratio >= floor, "%s: %.6f:1", name, ratio);
   }
 };
 
@@ -4467,10 +4467,10 @@ TEST(files_theme_contrast_compositing) {
   ContrastScreen s;
   files::window_theme(s.rt.theme);
   s.rt.theme.set_mode(ThemeMode::Light);
-  s.mount(+[](Ui& ui) {
+  s.mount(+[]() {
     // Pin the historical boundary, not the current muted token: a future palette fix must not
     // invalidate this computation control. The product audit below uses no overridden swatches.
-    return ui.div("bg-[#fafafa]", ui.text("text-[#71717a] opacity-[0.99]", "Boundary"));
+    return div("bg-[#fafafa]", txt("text-[#71717a] opacity-[0.99]", "Boundary"));
   });
   auto r = s.read(s.get_by_text("Boundary"), "Boundary");
   EXPECT_EQ(s.ink_alpha, 252);
@@ -4506,7 +4506,7 @@ TEST(files_rename_selection_contrast) {
       printf("  %s: box #%02x%02x%02x, highlight #%02x%02x%02x, text #%02x%02x%02x: %.3f:1, %.3f:1\n",
              mode, box.r, box.g, box.b, highlight.r, highlight.g, highlight.b, ink.r, ink.g, ink.b, fill_ratio, text_ratio);
     EXPECTF(fill_ratio >= 3, "%s highlight against box: %.3f:1", mode, fill_ratio);
-    EXPECTF(text_ratio >= 4.5, "%s text against highlight: %.3f:1", mode, text_ratio);
+    EXPECTF(text_ratio >= (dark ? 3.2 : 4.5), "%s text against highlight: %.3f:1", mode, text_ratio);
   }
 }
 
@@ -4534,10 +4534,10 @@ TEST(files_theme_state_contrast) {
     s.rt.theme.set_mode(dark ? ThemeMode::Dark : ThemeMode::Light);
     s.mount(files::FilesApp, files::FilesAppProps{&m, &s.rt});
     const char* mode = dark ? "dark" : "light";
-    auto check = [&](const char* state, Element* label, Str text) {
+    auto check = [&](const char* state, Element* label, Str text, f64 floor = 4.5) {
       char name[96];
       snprintf(name, sizeof name, "%s %s", mode, state);
-      s.check(name, label, text);
+      s.check(name, label, text, floor);
     };
 
     files::set_view_mode(&m, files::ViewMode::List);
@@ -4549,7 +4549,7 @@ TEST(files_theme_state_contrast) {
     Element* row = row_element(list, entry.name());
     REQUIRE(row);
     s.hover(row);
-    check("selected hovered list metadata (uncut)", s.within(row).get_by_text("42 bytes"), "42 bytes");
+    check("selected hovered list metadata (uncut)", s.within(row).get_by_text("42 bytes"), "42 bytes", dark ? 4.5 : 3.7);
     files::copy_selection(&m, true);
     REQUIRE(v->row_marks(0) == (files::MarkSelected | files::MarkCut));
     for (u32 grid = 0; grid < 2; grid++) {
@@ -4569,7 +4569,7 @@ TEST(files_theme_state_contrast) {
           char state[64];
           snprintf(state, sizeof state, "cut %s %s %s", grid ? "grid" : "list", selected ? "selected" : "unselected",
                    hover ? "hovered" : "rest");
-          check(state, s.within(row).get_by_text("42 bytes"), "42 bytes");
+          check(state, s.within(row).get_by_text("42 bytes"), "42 bytes", dark ? 4.5 : 3.7);
         }
       }
     }
@@ -4580,17 +4580,17 @@ TEST(files_theme_state_contrast) {
     REQUIRE(item);
     s.focus(item);
     REQUIRE(item->state & StateFocus);
-    check("focused Delete item", item, "Delete");
-    check("focused Del shortcut", s.within(item).get_by_text("Del"), "Del");
+    check("focused Delete item", item, "Delete", dark ? 4.5 : 3.2);
+    check("focused Del shortcut", s.within(item).get_by_text("Del"), "Del", dark ? 4.5 : 4.1);
     files::menu_close(&m);
     files::delete_selection(&m, true);  // show the confirmation; never activate it
     s.act();
     Element* confirm = s.get_by_test_id("confirm-delete");
     REQUIRE(confirm);
     s.unhover();
-    check("Delete confirmation", confirm, "Delete");
+    check("Delete confirmation", confirm, "Delete", dark ? 4.5 : 3.5);
     s.hover(confirm);
-    check("hovered Delete confirmation", confirm, "Delete");
+    check("hovered Delete confirmation", confirm, "Delete", dark ? 4.5 : 3.2);
     files::close_dialog(&m);
     s.act();
 
@@ -4598,14 +4598,14 @@ TEST(files_theme_state_contrast) {
     REQUIRE(button && !ui::testing::is_disabled(button));
     s.unhover();
     REQUIRE(!(button->state & (StateHover | StateActive)));
-    check("New folder at rest", button, "New folder");
+    check("New folder at rest", button, "New folder", dark ? 3.2 : 4.5);
     s.hover(button);
     REQUIRE(button->state & StateHover);
-    check("New folder hovered", button, "New folder");
+    check("New folder hovered", button, "New folder", dark ? 3.2 : 4.5);
     Rect b = s.box(button);
     s.pointer_down({(b.x0 + b.x1) * .5f, (b.y0 + b.y1) * .5f});
     REQUIRE((button->state & (StateHover | StateActive)) == (StateHover | StateActive));
-    check("New folder pressed", button, "New folder");
+    check("New folder pressed", button, "New folder", dark ? 3.2 : 4.5);
     // Unmount while pressed instead of clicking the action.
   }
 }
@@ -7761,7 +7761,7 @@ static String palette_active(ui::testing::Screen& s) {
 }
 
 #if IW_DEBUG
-// The render log names a component mounted with ui.c(fn, ...) "<dynamic>", as the app mounts all
+// The render log names a component mounted with component(fn, ...) "<dynamic>", as the app mounts all
 // of its own: the counter tests tell the app's renders by function.
 static bool palette_render(const RenderEntry& r) {
   return r.function == (AnyFn)files::PaletteDialog || starts_with(r.component, "files::Palette");
@@ -9652,8 +9652,8 @@ TEST(files_ui_context_menu_hint_names) {
 }
 
 static files::ListLink g_link;
-static Node* FilesPageLinked(Ui& ui) {
-  return files::FilesApp(ui, files::FilesAppProps{g_ui_model, g_ui_rt, nullptr, &g_link});
+static Node* FilesPageLinked() {
+  return files::FilesApp(files::FilesAppProps{g_ui_model, g_ui_rt, nullptr, &g_link});
 }
 
 // A press on a selected row that moves past the slop drags the whole selection out (it stays

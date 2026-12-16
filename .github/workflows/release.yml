@@ -53,13 +53,12 @@ jobs:
         run: |
           sha=$(tr -d '\r\n' < INKWELL_REV)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      - name: Checkout private Inkwell dependency
+      - name: Checkout Inkwell
         uses: actions/checkout@v5
         with:
           repository: megashrieks/inkwell
           ref: ${{ steps.rev.outputs.sha }}
           path: deps/inkwell
-          ssh-key: ${{ secrets.INKWELL_DEPLOY_KEY }}
       - name: Cache LLVM 23.1.7 (Windows)
         if: matrix.os == 'windows-2025'
         uses: actions/cache@v4
@@ -127,7 +126,7 @@ jobs:
           name="inkwell-files-${{ steps.meta.outputs.version }}-linux-x64"
           mkdir -p "build/stage/$name" build/dist
           cp build/release/files "build/stage/$name/files"
-          cp LICENSE README.md "build/stage/$name/"
+          cp LICENSE README.md assets/icon.png assets/icon.svg assets/inkwell-files.desktop "build/stage/$name/"
           tar -czf "build/dist/$name.tar.gz" -C build/stage "$name"
       - name: Build, verify, and package (macOS)
         if: matrix.os == 'macos-15'
@@ -138,7 +137,7 @@ jobs:
           name="inkwell-files-${{ steps.meta.outputs.version }}-macos-arm64"
           mkdir -p "build/stage/$name" build/dist
           cp build/release/files "build/stage/$name/files"
-          cp LICENSE README.md "build/stage/$name/"
+          cp LICENSE README.md assets/icon.icns "build/stage/$name/"
           tar -czf "build/dist/$name.tar.gz" -C build/stage "$name"
       - name: Upload release archive
         uses: actions/upload-artifact@v4

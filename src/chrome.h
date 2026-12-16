@@ -78,40 +78,40 @@ struct FileTabProps {
   bool operator==(const FileTabProps&) const = default;
 };
 
-inline Node* FileTab(Ui& ui, const FileTabProps& p) {
+inline Node* FileTab(const FileTabProps& p) {
   Model* m = p.m;
   u32 id = p.id;
-  Ref<Element*> self = ui.use_ref<Element*>(nullptr);
+  Ref<Element*> self = use_ref<Element*>(nullptr);
   // The drag: the tab's index at the press, and its offset from its slot (the tabs move under it).
-  Ref<u32> from = ui.use_ref(0u);
-  StateHandle<f32> shift = ui.use_state(0.f);
+  Ref<u32> from = use_ref(0u);
+  StateHandle<f32> shift = use_state(0.f);
   Drag drag = use_drag(
-      ui, {.axis = DragAxis::X,
-           .disabled = !p.closable,  // a single tab stays where it is
-           .accept = [](const Event& e) { return !on_tab_close(e.target); },
-           .on_start = [m, id, from](const DragInfo&) { from.set(tab_index_of(m, id)); },
-           .on_move =
-               [m, id, from, shift](const DragInfo& d) {
-                 u32 k = tab_index_of(m, id), n = m->tabs.len;
-                 if (k >= n) return;
-                 f32 pitch = d.box.w() + kTabGap;
-                 i32 to = clamp((i32)from.get() + (i32)floorf(d.offset.x / pitch + 0.5f), 0, (i32)n - 1);
-                 if ((u32)to != k) tab_move(m, k, (u32)to);
-                 f32 x = d.offset.x - (f32)(to - (i32)from.get()) * pitch;
-                 if (to == 0) x = max(x, 0.f);
-                 if (to == (i32)n - 1) x = min(x, 0.f);
-                 shift.set(x);
-               },
-           .on_end =
-               [m, id, from, shift](const DragInfo& d) {
-                 if (d.cancelled) tab_move(m, tab_index_of(m, id), from.get());
-                 shift.set(0);
-               }});
+      {.axis = DragAxis::X,
+       .disabled = !p.closable,  // a single tab stays where it is
+       .accept = [](const Event& e) { return !on_tab_close(e.target); },
+       .on_start = [m, id, from](const DragInfo&) { from.set(tab_index_of(m, id)); },
+       .on_move =
+           [m, id, from, shift](const DragInfo& d) {
+             u32 k = tab_index_of(m, id), n = m->tabs.len;
+             if (k >= n) return;
+             f32 pitch = d.box.w() + kTabGap;
+             i32 to = clamp((i32)from.get() + (i32)floorf(d.offset.x / pitch + 0.5f), 0, (i32)n - 1);
+             if ((u32)to != k) tab_move(m, k, (u32)to);
+             f32 x = d.offset.x - (f32)(to - (i32)from.get()) * pitch;
+             if (to == 0) x = max(x, 0.f);
+             if (to == (i32)n - 1) x = min(x, 0.f);
+             shift.set(x);
+           },
+       .on_end =
+           [m, id, from, shift](const DragInfo& d) {
+             if (d.cancelled) tab_move(m, tab_index_of(m, id), from.get());
+             shift.set(0);
+           }});
   // Coming up (a click, a key, a new tab) or moved (Ctrl+Shift+PageUp, a drag that ended): into the
   // strip's view. When the strip had the keyboard (another tab focused, then Ctrl+Tab), the focus
   // follows, so the tab menu's keys act on the tab shown; a focused list or field keeps it.
-  Document* doc = ui.document();
-  ui.use_layout_effect(
+  Document* doc = document();
+  use_layout_effect(
       [self, doc, active = p.active, dragging = drag.dragging] {
         Element* el = self.get();
         if (!active || !el) return;
@@ -125,7 +125,7 @@ inline Node* FileTab(Ui& ui, const FileTabProps& p) {
         if (!dragging) scroll_into_view(el);
       },
       p.active, p.index, drag.dragging);
-  Node* close = p.closable ? ui.el(Tag::Button, kTabClose, ui.icon("", icons::X))
+  Node* close = p.closable ? el(Tag::Button, kTabClose, icon("", icons::X))
                                  ->aria("label", "Close tab")
                                  ->data("slot", "tab-close")
                                  ->tab_index(-1)
@@ -134,12 +134,12 @@ inline Node* FileTab(Ui& ui, const FileTabProps& p) {
                                    tab_close(m, tab_index_of(m, id));
                                  })
                            : nullptr;
-  Node* n = ui.div(drag.dragging ? kTabDragged : kTab, ui.icon("size-3.5 shrink-0 text-amber-400 fill-amber-400/25", icons::Folder),
-                   ui.text(kTabTitle, p.title), close)
+  Node* n = div(drag.dragging ? kTabDragged : kTab, icon("size-3.5 shrink-0 text-amber-400 fill-amber-400/25", icons::Folder),
+                txt(kTabTitle, p.title), close)
                 ->role("tab")
                 ->aria("selected", p.active ? Str("true") : Str("false"))
                 ->tab_index(p.active ? 0 : -1)
-                ->var("--x", ui.fmt("%gpx", (f64)shift.get()))
+                ->var("--x", fmt("%gpx", (f64)shift.get()))
                 ->on_pointer_down([m, id](Event& e) {
                   if (e.button == platform::MouseButton::Left) tab_activate(m, tab_index_of(m, id));
                 })
@@ -165,21 +165,21 @@ inline Node* FileTab(Ui& ui, const FileTabProps& p) {
 // The title bar: the tab strip, new-tab button, drag gap, and Theme button (before the window
 // caption controls). The Theme button opens the theme dialog, as the palette's "Change theme"
 // does; it is a Tab stop, stays reachable with --system-title-bar, and does not drag the window.
-inline Node* TabBar(Ui& ui) {
-  Model* m = use_model(ui, ChangedTabs | ChangedTabOrder | ChangedNav);
-  Node** tabs = ui.alloc<Node*>(m->tabs.len);
+inline Node* TabBar() {
+  Model* m = use_model(ChangedTabs | ChangedTabOrder | ChangedNav);
+  Node** tabs = alloc<Node*>(m->tabs.len);
   for (u32 i = 0; i < m->tabs.len; i++) {
     Tab* t = m->tabs[i];
     Str title = tab_title(t);
-    tabs[i] = ui.c(FileTab, FileTabProps{.m = m,
-                                         .title = title.len() ? ui.str(title) : Str("New tab"),
-                                         .id = t->id,
-                                         .active = i == m->active,
-                                         .closable = m->tabs.len > 1,
-                                         .index = (u16)min(i, 0xFFFFu)})
+    tabs[i] = component(FileTab, FileTabProps{.m = m,
+                                              .title = title.len() ? str(title) : Str("New tab"),
+                                              .id = t->id,
+                                              .active = i == m->active,
+                                              .closable = m->tabs.len > 1,
+                                              .index = (u16)min(i, 0xFFFFu)})
                   ->key((u64)t->id);
   }
-  Node* add = ui.el(Tag::Button, kTitleBarIconButton, ui.icon("", icons::Plus))
+  Node* add = el(Tag::Button, kTitleBarIconButton, icon("", icons::Plus))
                   ->aria("label", "New tab")
                   ->tab_index(-1)
                   ->on_click([m] {
@@ -187,15 +187,15 @@ inline Node* TabBar(Ui& ui) {
                     String p(t ? tab_path(t) : Str());
                     tab_open(m, p.str());
                   });
-  Node* theme = Tooltip(ui, {},
-                        TooltipTrigger(ui, {},
-                                       ui.el(Tag::Button, kTitleBarIconButton, ui.icon("", icons::Palette))
+  Node* theme = Tooltip({},
+                        TooltipTrigger({},
+                                       el(Tag::Button, kTitleBarIconButton, icon("", icons::Palette))
                                            ->aria("label", "Theme")
                                            ->on_click([m] { show_theme(m); })),
-                        TooltipContent(ui, {.side = SideBottom}, ui.el(Tag::P, "", "Theme")));
-  return TitleBar(ui, {.classes = "h-8 items-end gap-1 bg-muted/60 ps-2"},
-                  ui.div("-mb-px flex min-w-0 shrink items-end gap-1 overflow-x-auto overflow-y-hidden pb-px scrollbar-none",
-                         Slice<Node*>(tabs, m->tabs.len))
+                        TooltipContent({.side = SideBottom}, el(Tag::P, "", "Theme")));
+  return TitleBar({.classes = "h-8 items-end gap-1 bg-muted/60 ps-2"},
+                  div("-mb-px flex min-w-0 shrink items-end gap-1 overflow-x-auto overflow-y-hidden pb-px scrollbar-none",
+                      Slice<Node*>(tabs, m->tabs.len))
                       ->role("tablist")
                       ->on(EventType::Wheel,
                            [](Event& e) {
@@ -204,9 +204,9 @@ inline Node* TabBar(Ui& ui) {
                              if (e.delta.x == 0 && scroll_to(el, {el->scroll().x + e.delta.y, el->scroll().y}))
                                e.prevent_default();
                            }),
-                  ui.div(kTabAddBox, add),
-                  ui.div("h-full min-w-12 flex-1")->test_id("titlebar-gap"),
-                  ui.div("flex h-full shrink-0 items-center pe-1", theme));
+                  div(kTabAddBox, add),
+                  div("h-full min-w-12 flex-1")->test_id("titlebar-gap"),
+                  div("flex h-full shrink-0 items-center pe-1", theme));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -264,26 +264,26 @@ struct SiblingFolders {
 };
 
 // List only on demand. Sorting runs on the listing worker; only the visible options mount.
-inline Node* SiblingPopup(Ui& ui, const SiblingPopupProps& p) {
-  Model* m = use_model(ui, ChangedSettings);
-  auto* data = ui.use_ref(SiblingFolders{}).ptr();
+inline Node* SiblingPopup(const SiblingPopupProps& p) {
+  Model* m = use_model(ChangedSettings);
+  auto* data = use_ref(SiblingFolders{}).ptr();
   if (!data->m) {
     data->m = p.m;
     data->open = p.open;
     data->parent.append(fs::path_parent(p.path));
     data->current.append(fs::path_name(p.path));
   }
-  auto phase = ui.use_state(Phase::Listing);
-  auto selection = use_selection(ui, {.multiple = false});
-  auto list = use_virtual_list(ui);
-  auto content = ui.use_ref<Element*>(nullptr);
-  ov::Layer* layer = ov::use_dismissable_layer(ui, content, {
+  auto phase = use_state(Phase::Listing);
+  auto selection = use_selection({.multiple = false});
+  auto list = use_virtual_list();
+  auto content = use_ref<Element*>(nullptr);
+  ov::Layer* layer = ov::use_dismissable_layer(content, {
       .on_interact_outside = [trigger = p.trigger](Event& e) {
         if (inside(e.target, trigger.get())) e.prevent_default();
       },
       .on_dismiss = [open = p.open] { open.set(false); }});
-  ov::use_focus_scope(ui, content, {.trapped = true, .return_focus = p.trigger});
-  ui.use_effect([data, phase] {
+  ov::use_focus_scope(content, {.trapped = true, .return_focus = p.trigger});
+  use_effect([data, phase] {
     fs::Listing* listing = nullptr;
     if (data->m->fixture) {
       data->ready = true;
@@ -304,7 +304,7 @@ inline Node* SiblingPopup(Ui& ui, const SiblingPopupProps& p) {
   });
   if (data->ready && (!data->revision || data->hidden != m->settings.show_hidden))
     data->refilter(selection.get().cursor);
-  ui.use_layout_effect([data, list, selection] {
+  use_layout_effect([data, list, selection] {
     selection.update([&](ui::Selection& s) {
       if (data->highlight != kNoIndex) s.select(data->highlight);
       else s.clamp(0);
@@ -316,13 +316,13 @@ inline Node* SiblingPopup(Ui& ui, const SiblingPopupProps& p) {
   }, data->revision);
   Node* options = nullptr;
   if (data->folders.len) {
-    options = VirtualList(ui, {
+    options = VirtualList({
         .count = data->folders.len,
-        .row = [data](Ui& ui, u32 i) {
-          return ui.div("flex h-7 items-center gap-2 rounded-none px-2 text-sm "
-                        "data-[state=selected]:bg-primary-text/10 data-[state=selected]:text-primary-text "
-                        "hover:bg-primary-text/10 hover:text-primary-text [&_svg]:size-4", ui.icon("", icons::Folder),
-                        ui.text("truncate", data->folders[i]->name()))
+        .row = [data](u32 i) {
+          return div("flex h-7 items-center gap-2 rounded-none px-2 text-sm "
+                     "data-[state=selected]:bg-primary-text/10 data-[state=selected]:text-primary-text "
+                     "hover:bg-primary-text/10 hover:text-primary-text [&_svg]:size-4", icon("", icons::Folder),
+                     txt("truncate", data->folders[i]->name()))
               ->on_click([data, i](Event& e) { e.stop_propagation(); data->choose(i); });
         },
         .row_height = 28, .version = data->revision, .classes = "h-(--choices-h) outline-none", .handle = list, .selection = selection,
@@ -331,31 +331,31 @@ inline Node* SiblingPopup(Ui& ui, const SiblingPopupProps& p) {
   } else {
     Str message = phase.get() == Phase::Listing ? Str("Loading folders...") :
                   phase.get() == Phase::Failed ? Str("Cannot list folders") : Str("No folders");
-    options = ui.text("px-2 py-1 text-sm text-muted-foreground", message);
+    options = txt("px-2 py-1 text-sm text-muted-foreground", message);
   }
-  Node* body = ui.div("w-56 rounded-none border border-border bg-popover p-1 text-popover-foreground shadow-lg outline-none", options)
-                   ->var("--choices-h", ui.fmt("%upx", min(8u, data->folders.len) * 28))
+  Node* body = div("w-56 rounded-none border border-border bg-popover p-1 text-popover-foreground shadow-lg outline-none", options)
+                   ->var("--choices-h", fmt("%upx", min(8u, data->folders.len) * 28))
                    ->tab_index(-1)->ref(content);
-  return ov::Portal(ui, {.slot = "sibling-folders"},
-                    ov::layer_scope(ui, layer, ov::AnchoredContent(ui,
+  return ov::Portal({.slot = "sibling-folders"},
+                    ov::layer_scope(layer, ov::AnchoredContent(
                         {.anchor = p.trigger, .align = ov::AnchoredAlign::Start, .side_offset = 4}, body)));
 }
 
-inline Node* SiblingButton(Ui& ui, const Crumb& crumb) {
-  auto open = ui.use_state(false);
-  auto trigger = ui.use_ref<Element*>(nullptr);
-  Node* button = ui.el(Tag::Button, "inline-flex size-5 shrink-0 items-center justify-center rounded-none text-muted-foreground "
-                      "outline-none hover:bg-primary-text/10 hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-3.5",
-                      ui.icon("", icons::ChevronDown))
-                     ->aria("label", ui.fmt("Switch folder beside %.*s", (int)crumb.label.len(), crumb.label.ptr))
+inline Node* SiblingButton(const Crumb& crumb) {
+  auto open = use_state(false);
+  auto trigger = use_ref<Element*>(nullptr);
+  Node* button = el(Tag::Button, "inline-flex size-5 shrink-0 items-center justify-center rounded-none text-muted-foreground "
+                    "outline-none hover:bg-primary-text/10 hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-3.5",
+                    icon("", icons::ChevronDown))
+                     ->aria("label", fmt("Switch folder beside %.*s", (int)crumb.label.len(), crumb.label.ptr))
                      ->aria("haspopup", "listbox")->aria("expanded", open.get() ? Str("true") : Str("false"))
                      ->ref(trigger)->on_click([open](Event& e) { e.stop_propagation(); open.set(!open.get()); });
-  Model* m = ui.use_context(kAppCtx).m;
-  return ui.fragment(button, open.get() ? ui.c(SiblingPopup, SiblingPopupProps{m, crumb.path, trigger, open}) : nullptr);
+  Model* m = use_context(kAppCtx).m;
+  return fragment(button, open.get() ? component(SiblingPopup, SiblingPopupProps{m, crumb.path, trigger, open}) : nullptr);
 }
 
 // The components of path, each with the path up to it ("C:\", "Users", "me").
-inline u32 path_crumbs(Ui& ui, Str path, Crumb* out, u32 cap) {
+inline u32 path_crumbs(Str path, Crumb* out, u32 cap) {
   if (!cap) return 0;
   auto is_sep = [](char c) {
 #if IW_OS_WINDOWS
@@ -369,7 +369,7 @@ inline u32 path_crumbs(Ui& ui, Str path, Crumb* out, u32 cap) {
 #if IW_OS_WINDOWS
   if (path.len() >= 2 && path[1] == ':') {
     i = path.len() > 2 && is_sep(path[2]) ? 3 : 2;
-    out[n++] = {ui.str(sub(path, 0, 2)), ui.str(sub(path, 0, i))};
+    out[n++] = {str(sub(path, 0, 2)), str(sub(path, 0, i))};
   } else if (path.len() >= 2 && is_sep(path[0]) && is_sep(path[1])) {
     // \\server\share
     usize k = 2, parts = 0;
@@ -378,10 +378,10 @@ inline u32 path_crumbs(Ui& ui, Str path, Crumb* out, u32 cap) {
       parts++;
       if (parts < 2 && k < path.len()) k++;
     }
-    out[n++] = {ui.str(sub(path, 0, k)), ui.str(sub(path, 0, k))};
+    out[n++] = {str(sub(path, 0, k)), str(sub(path, 0, k))};
     i = k < path.len() ? k + 1 : k;
   } else if (path.len() && is_sep(path[0])) {
-    Str root = ui.str(sub(path, 0, 1));
+    Str root = str(sub(path, 0, 1));
     out[n++] = {root, root};
     i = 1;
   }
@@ -394,26 +394,26 @@ inline u32 path_crumbs(Ui& ui, Str path, Crumb* out, u32 cap) {
   while (i < path.len() && n < cap) {
     usize s = i;
     while (i < path.len() && !is_sep(path[i])) i++;
-    if (i > s) out[n++] = {ui.str(sub(path, s, i - s)), ui.str(sub(path, 0, i))};
+    if (i > s) out[n++] = {str(sub(path, s, i - s)), str(sub(path, 0, i))};
     i++;
   }
   return n;
 }
 
-inline Node* AddressField(Ui& ui) {
-  Model* m = use_model(ui, ChangedEdit);
-  Ref<Element*> input = ui.use_ref<Element*>(nullptr);
-  Runtime* rt = ui.use_context(kAppCtx).rt;
-  Document* doc = ui.document();
-  ui.use_layout_effect([input, rt, doc] {
+inline Node* AddressField() {
+  Model* m = use_model(ChangedEdit);
+  Ref<Element*> input = use_ref<Element*>(nullptr);
+  Runtime* rt = use_context(kAppCtx).rt;
+  Document* doc = document();
+  use_layout_effect([input, rt, doc] {
     Element* el = input.get();
     if (!el) return;
     focus(doc, el, true);
     if (rt) text_field_select(&rt->text_input, el, 0, (u32)el->text.len());
   });
-  return ui.el(Tag::Input,
-               "h-7 w-full min-w-0 rounded-none border border-ring bg-background px-2 text-xs outline-none ring-1 "
-               "ring-ring selection:bg-selection selection:text-selection-foreground")
+  return el(Tag::Input,
+            "h-7 w-full min-w-0 rounded-none border border-ring bg-background px-2 text-xs outline-none ring-1 "
+            "ring-ring selection:bg-selection selection:text-selection-foreground")
       ->attr("type", "text")
       ->aria("label", "Address")
       ->value(m->address.text.str())
@@ -442,14 +442,14 @@ inline Node* AddressField(Ui& ui) {
 // Documents) or its drive, in the accent color. A long path keeps its first and last two segments.
 // The chevrons list sibling folders, the last button opens folder actions, and the space beside
 // the segments (or Ctrl+L) edits the path.
-inline Node* PathBar(Ui& ui) {
-  Model* m = use_model(ui, ChangedNav | ChangedTabs | ChangedEdit | ChangedPlaces | ChangedBookmarks);
+inline Node* PathBar() {
+  Model* m = use_model(ChangedNav | ChangedTabs | ChangedEdit | ChangedPlaces | ChangedBookmarks);
   // Keyed: the field takes the crumbs' place in the bar's children.
-  if (m->address.active) return ui.div("flex h-7 min-w-0 flex-1 items-center", ui.c(AddressField)->key("address"));
+  if (m->address.active) return div("flex h-7 min-w-0 flex-1 items-center", component(AddressField)->key("address"));
   Tab* t = active_tab(m);
   Str path = t ? tab_path(t) : Str();
   Crumb crumbs[128];
-  u32 n = path_crumbs(ui, path, crumbs, IW_COUNT(crumbs));
+  u32 n = path_crumbs(path, crumbs, IW_COUNT(crumbs));
   // The deepest place the path is in.
   i32 place = -1;
   Str place_name;
@@ -457,7 +457,7 @@ inline Node* PathBar(Ui& ui) {
     for (u32 i = 0; i < n; i++)
       if ((i32)i > place && same_path(crumbs[i].path, p.path.str())) {
         place = (i32)i;
-        place_name = ui.str(p.name.str());
+        place_name = str(p.name.str());
       }
   u32 first = place < 0 ? 0 : (u32)place;
   if (n) crumbs[first].label = place < 0 ? crumbs[first].label : place_name;
@@ -475,18 +475,18 @@ inline Node* PathBar(Ui& ui) {
       for (u32 i = first + 1; i < n; i++) shown[count++] = i;
     }
   }
-  Node** kids = ui.alloc<Node*>(count * 3 + 5);
+  Node** kids = alloc<Node*>(count * 3 + 5);
   u64 page = t ? hash_combine(t->id, hash_of(path)) : 0;
   u32 k = 0;
-  auto separator = [&] { return ui.el(Tag::Span, "shrink-0 px-0.5 text-base leading-6 font-light text-muted-foreground", "/"); };
+  auto separator = [&] { return el(Tag::Span, "shrink-0 px-0.5 text-base leading-6 font-light text-muted-foreground", "/"); };
   for (u32 s = 0; s < count; s++) {
     u32 i = shown[s];
     if (s) kids[k++] = separator();
     if (s == 1 && gap) {
-      kids[k++] = ui.el(Tag::Button,
-                        "inline-flex h-7 shrink-0 items-center rounded-none px-1 text-base leading-6 text-muted-foreground "
-                        "outline-none hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring",
-                        "...")
+      kids[k++] = el(Tag::Button,
+                     "inline-flex h-7 shrink-0 items-center rounded-none px-1 text-base leading-6 text-muted-foreground "
+                     "outline-none hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring",
+                     "...")
                       ->aria("label", "Show the full path")
                       ->tab_index(-1)
                       ->on_click([m](Event& e) {
@@ -507,7 +507,7 @@ inline Node* PathBar(Ui& ui) {
     // each label's capitals with its sibling chevron.
     constexpr Str kCrumbText =
         "min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap text-box-trim-both text-box-edge-cap";
-    Node* crumb = ui.el(Tag::Button, classes, ui.text(kCrumbText, crumbs[i].label))
+    Node* crumb = el(Tag::Button, classes, txt(kCrumbText, crumbs[i].label))
                       ->tab_index(-1)
                       ->on_click([m, target](Event& e) {
                         e.stop_propagation();
@@ -517,19 +517,19 @@ inline Node* PathBar(Ui& ui) {
                       });
     if (last) crumb->data("last", Str())->aria("current", "page");
     if (fs::path_parent(target).len())
-      crumb = ui.div(s == 0 ? Str("flex min-w-0 shrink-0 items-center") : Str("flex min-w-0 shrink items-center"), crumb,
-                     ui.c(SiblingButton, crumbs[i])->key(hash_combine(page, hash_of(target))));
+      crumb = div(s == 0 ? Str("flex min-w-0 shrink-0 items-center") : Str("flex min-w-0 shrink items-center"), crumb,
+                  component(SiblingButton, crumbs[i])->key(hash_combine(page, hash_of(target))));
     kids[k++] = crumb;
   }
   if (count) {
     bool bookmarked = is_bookmarked(m, path);
-    Str bm_path = ui.str(path);
+    Str bm_path = str(path);
     Node* bm_btn =
-        ui.el(Tag::Button,
-              "ml-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-none text-muted-foreground "
-              "outline-none hover:bg-primary-text/10 hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring "
-              "data-[active]:text-primary-text [&_svg]:size-3.5",
-              ui.icon(bookmarked ? Str("fill-current") : Str(), icons::Bookmark))
+        el(Tag::Button,
+           "ml-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-none text-muted-foreground "
+           "outline-none hover:bg-primary-text/10 hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring "
+           "data-[active]:text-primary-text [&_svg]:size-3.5",
+           icon(bookmarked ? Str("fill-current") : Str(), icons::Bookmark))
             ->aria("label", bookmarked ? Str("Remove Bookmark") : Str("Add to Bookmarks"))
             ->aria("pressed", bookmarked ? Str("true") : Str("false"))
             ->attr("title", bookmarked ? Str("Remove Bookmark") : Str("Add to Bookmarks"))
@@ -542,10 +542,10 @@ inline Node* PathBar(Ui& ui) {
             });
     if (bookmarked) bm_btn->data("active", Str());
     kids[k++] = bm_btn;
-    kids[k++] = ui.el(Tag::Button,
-                      "ml-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-none text-muted-foreground "
-                      "outline-none hover:bg-primary-text/10 hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-3.5",
-                      ui.icon("", icons::Ellipsis))
+    kids[k++] = el(Tag::Button,
+                   "ml-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-none text-muted-foreground "
+                   "outline-none hover:bg-primary-text/10 hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-3.5",
+                   icon("", icons::Ellipsis))
                     ->aria("label", "Folder actions")
                     ->tab_index(-1)
                     ->on_click([m](Event& e) {
@@ -554,8 +554,8 @@ inline Node* PathBar(Ui& ui) {
                       menu_open(m, {box.x0, box.y1 + 4}, false);
                     });
   }
-  return ui.div("flex h-7 min-w-0 flex-1 items-center overflow-hidden", Slice<Node*>(kids, k),
-                ui.div("h-full min-w-6 flex-1"))
+  return div("flex h-7 min-w-0 flex-1 items-center overflow-hidden", Slice<Node*>(kids, k),
+             div("h-full min-w-6 flex-1"))
       ->role("navigation")
       ->aria("label", "Path")
       ->test_id("path-bar")
@@ -566,13 +566,13 @@ inline Node* PathBar(Ui& ui) {
 // The search: the folder's rows whose names contain the text (then, fuzzy, those with its letters
 // in order). Plain text with a leading icon until hovered or focused.
 
-inline Node* FilterBox(Ui& ui) {
-  Model* m = use_model(ui, ChangedEdit | ChangedFocus | ChangedTabs | ChangedNav | ChangedPlaces);
-  Ref<Element*> input = ui.use_ref<Element*>(nullptr);
-  Document* doc = ui.document();
+inline Node* FilterBox() {
+  Model* m = use_model(ChangedEdit | ChangedFocus | ChangedTabs | ChangedNav | ChangedPlaces);
+  Ref<Element*> input = use_ref<Element*>(nullptr);
+  Document* doc = document();
   u32 seq = m->focus_filter_seq;
-  Runtime* rt = ui.use_context(kAppCtx).rt;
-  ui.use_layout_effect(
+  Runtime* rt = use_context(kAppCtx).rt;
+  use_layout_effect(
       [input, doc, seq, rt] {
         Element* el = input.get();
         if (!seq || !el) return;
@@ -586,48 +586,48 @@ inline Node* FilterBox(Ui& ui) {
   if (v)
     for (const Place& p : m->places)
       if (same_path(p.path.str(), v->path.str())) name = p.name.str();
-  Str placeholder = name.len() ? ui.fmt("Search %.*s", (int)min<usize>(name.len(), 40), name.ptr) : Str("Search");
-  return ui.div("relative flex w-64 min-w-0 shrink items-center",
-                ui.icon("pointer-events-none absolute left-2 size-3.5 text-muted-foreground", icons::Search),
-                ui.el(Tag::Input,
-                      "h-7 w-full min-w-0 rounded-none border border-transparent bg-transparent pr-6 pl-7 text-xs "
-                      "transition-[color,border-color,box-shadow] outline-none placeholder:text-muted-foreground "
-                      "hover:border-input focus-visible:border-ring focus-visible:bg-card focus-visible:ring-1 "
-                      "focus-visible:ring-ring selection:bg-selection selection:text-selection-foreground")
-                    ->attr("type", "text")
-                    ->placeholder(placeholder)
-                    ->aria("label", "Filter")
-                    ->attr("title", "Search file and folder names")
-                    ->value(m->filter.str())
-                    ->ref(input)
-                    ->test_id("filter")
-                    ->on_input([m](Event& e) { set_filter(m, e.text); })
-                    ->on_key_down([m](Event& e) {
-                      using platform::Key;
-                      if (e.key == Key::Escape) {
-                        e.prevent_default();
-                        clear_status(m);
+  Str placeholder = name.len() ? fmt("Search %.*s", (int)min<usize>(name.len(), 40), name.ptr) : Str("Search");
+  return div("relative flex w-64 min-w-0 shrink items-center",
+             icon("pointer-events-none absolute left-2 size-3.5 text-muted-foreground", icons::Search),
+             el(Tag::Input,
+                "h-7 w-full min-w-0 rounded-none border border-transparent bg-transparent pr-6 pl-7 text-xs "
+                "transition-[color,border-color,box-shadow] outline-none placeholder:text-muted-foreground "
+                "hover:border-input focus-visible:border-ring focus-visible:bg-card focus-visible:ring-1 "
+                "focus-visible:ring-ring selection:bg-selection selection:text-selection-foreground")
+                 ->attr("type", "text")
+                 ->placeholder(placeholder)
+                 ->aria("label", "Filter")
+                 ->attr("title", "Search file and folder names")
+                 ->value(m->filter.str())
+                 ->ref(input)
+                 ->test_id("filter")
+                 ->on_input([m](Event& e) { set_filter(m, e.text); })
+                 ->on_key_down([m](Event& e) {
+                   using platform::Key;
+                   if (e.key == Key::Escape) {
+                     e.prevent_default();
+                     clear_status(m);
+                     set_filter(m, "");
+                     focus_list(m);
+                   } else if (e.key == Key::Down || e.key == Key::Enter) {
+                     e.prevent_default();
+                     FolderView* v = active_view(m);
+                     if (v && v->count() && v->cursor == kNoRow) move_cursor(m, 0, false, false);
+                     if (e.key == Key::Enter && v && v->count()) open_selection(m);
+                     else focus_list(m);
+                   }
+                 }),
+             on ? el(Tag::Button,
+                     "absolute right-1 inline-flex size-5 items-center justify-center rounded-none text-muted-foreground "
+                     "hover:bg-primary-text/10 hover:text-primary-text [&_svg]:size-3",
+                     icon("", icons::X))
+                      ->aria("label", "Clear filter")
+                      ->tab_index(-1)
+                      ->on_click([m] {
                         set_filter(m, "");
                         focus_list(m);
-                      } else if (e.key == Key::Down || e.key == Key::Enter) {
-                        e.prevent_default();
-                        FolderView* v = active_view(m);
-                        if (v && v->count() && v->cursor == kNoRow) move_cursor(m, 0, false, false);
-                        if (e.key == Key::Enter && v && v->count()) open_selection(m);
-                        else focus_list(m);
-                      }
-                    }),
-                on ? ui.el(Tag::Button,
-                           "absolute right-1 inline-flex size-5 items-center justify-center rounded-none text-muted-foreground "
-                           "hover:bg-primary-text/10 hover:text-primary-text [&_svg]:size-3",
-                           ui.icon("", icons::X))
-                         ->aria("label", "Clear filter")
-                         ->tab_index(-1)
-                         ->on_click([m] {
-                           set_filter(m, "");
-                           focus_list(m);
-                         })
-                   : nullptr);
+                      })
+                : nullptr);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -651,21 +651,21 @@ constexpr Str kGhostButton =
     "focus-visible:ring-1 focus-visible:ring-ring data-[state=open]:bg-primary-text/10 data-[state=open]:text-primary-text "
     "[&_svg]:size-3.5 [&_svg]:shrink-0";
 
-inline Node* SortButton(Ui& ui) {
-  Model* m = use_model(ui, ChangedSettings | ChangedTabs | ChangedNav);
-  StateHandle<bool> open = ui.use_state(false);
-  Ref<Element*> trigger = ui.use_ref<Element*>(nullptr);
-  Ref<Element*> content = ui.use_ref<Element*>(nullptr);
-  Document* doc = ui.document();
+inline Node* SortButton() {
+  Model* m = use_model(ChangedSettings | ChangedTabs | ChangedNav);
+  StateHandle<bool> open = use_state(false);
+  Ref<Element*> trigger = use_ref<Element*>(nullptr);
+  Ref<Element*> content = use_ref<Element*>(nullptr);
+  Document* doc = document();
   bool is_open = open.get();
-  ov::Layer* layer = ov::use_dismissable_layer(ui, content, {.open = is_open, .modal = false, .on_dismiss = [open] {
-                                                               open.set(false);
-                                                             }});
-  ov::use_focus_scope(ui, content, {.active = is_open, .trapped = true, .initial_focus = content});
+  ov::Layer* layer = ov::use_dismissable_layer(content, {.open = is_open, .modal = false, .on_dismiss = [open] {
+                                                           open.set(false);
+                                                         }});
+  ov::use_focus_scope(content, {.active = is_open, .trapped = true, .initial_focus = content});
   const fs::SortOptions& s = active_sort(m);
-  Node* button = ui.el(Tag::Button, kGhostButton,
-                       ui.icon("", s.descending ? icons::ArrowDownWideNarrow : icons::ArrowUpNarrowWide),
-                       ui.text("", sort_name(s.by)), ui.icon("size-3.5! opacity-70", icons::ChevronDown))
+  Node* button = el(Tag::Button, kGhostButton,
+                    icon("", s.descending ? icons::ArrowDownWideNarrow : icons::ArrowUpNarrowWide),
+                    txt("", sort_name(s.by)), icon("size-3.5! opacity-70", icons::ChevronDown))
                      ->aria("label", "Sort")
                      ->aria("haspopup", "menu")
                      ->aria("expanded", is_open ? Str("true") : Str("false"))
@@ -673,7 +673,7 @@ inline Node* SortButton(Ui& ui) {
                      ->ref(trigger)
                      ->on_click([open] { open.set(!open.get()); });
   if (!is_open) return button;
-  Ui* u = &ui;
+  Ui* u = &current_ui();
   auto keys = [doc, content, u](Event& e) {
     if (e.type == EventType::KeyDown && e.key == platform::Key::Tab) {
       e.prevent_default();
@@ -684,7 +684,7 @@ inline Node* SortButton(Ui& ui) {
   auto item = [&](Str label, bool checked, fs::SortBy by, bool descending) {
     Model* mm = m;
     u64 packed = (u64)by | ((u64)descending << 8);
-    return ui.div(kMenuItem, ui.icon(checked ? Str("text-primary-text") : Str("invisible"), icons::Check), label)
+    return div(kMenuItem, icon(checked ? Str("text-primary-text") : Str("invisible"), icons::Check), label)
         ->role("menuitemradio")
         ->aria("checked", checked ? Str("true") : Str("false"))
         ->tab_index(-1)
@@ -698,11 +698,11 @@ inline Node* SortButton(Ui& ui) {
     bool desc = b == s.by ? s.descending : b != fs::SortBy::Name && b != fs::SortBy::Type;
     return item(label, s.by == b, b, desc);
   };
-  Node* menu = ui.div(class_literals::joined<kMenuContent, kSortMenuW>,
-                      ui.div("px-2 py-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase", "Sort by"),
-                      by("Name", fs::SortBy::Name), by("Date modified", fs::SortBy::Modified), by("Size", fs::SortBy::Size),
-                      by("Type", fs::SortBy::Type), ui.div(kMenuSeparator)->role("separator"),
-                      item("Ascending", !s.descending, s.by, false), item("Descending", s.descending, s.by, true))
+  Node* menu = div(class_literals::joined<kMenuContent, kSortMenuW>,
+                   div("px-2 py-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase", "Sort by"),
+                   by("Name", fs::SortBy::Name), by("Date modified", fs::SortBy::Modified), by("Size", fs::SortBy::Size),
+                   by("Type", fs::SortBy::Type), div(kMenuSeparator)->role("separator"),
+                   item("Ascending", !s.descending, s.by, false), item("Descending", s.descending, s.by, true))
                    ->ref(content)
                    ->tab_index(-1)
                    ->role("menu")
@@ -710,15 +710,15 @@ inline Node* SortButton(Ui& ui) {
                    ->on(EventType::KeyDown, keys)
                    ->on(EventType::Text, keys)
                    ->test_id("sort-menu");
-  return ui.fragment(button, ov::Portal(ui, {.slot = "sort-menu-portal"},
-                                        ov::layer_scope(ui, layer,
-                                                        ov::AnchoredContent(ui,
-                                                                            {.anchor = trigger,
-                                                                             .side = SideBottom,
-                                                                             .align = ov::AnchoredAlign::End,
-                                                                             .side_offset = 4,
-                                                                             .name = "context-menu"},
-                                                                            menu))));
+  return fragment(button, ov::Portal({.slot = "sort-menu-portal"},
+                                     ov::layer_scope(layer,
+                                                     ov::AnchoredContent(
+                                                         {.anchor = trigger,
+                                                          .side = SideBottom,
+                                                          .align = ov::AnchoredAlign::End,
+                                                          .side_offset = 4,
+                                                          .name = "context-menu"},
+                                                         menu))));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -733,19 +733,19 @@ constexpr Str kToggleButton =
     "transition-colors hover:bg-primary-text/10 hover:text-primary-text focus-visible:ring-1 focus-visible:ring-ring "
     "data-[state=on]:bg-primary-text/15 data-[state=on]:text-primary-text [&_svg]:size-3.5";
 
-inline Node* Toolbar(Ui& ui) {
-  Model* m = use_model(ui, ChangedNav | ChangedTabs | ChangedSettings);
+inline Node* Toolbar() {
+  Model* m = use_model(ChangedNav | ChangedTabs | ChangedSettings);
   Tab* t = active_tab(m);
   bool back = t && can_go_back(t), fwd = t && can_go_forward(t);
   FolderView* v = active_view(m);
   bool up = v && fs::path_parent(v->path.str()).len();
-  auto button = [&](IconId icon, Str label, bool enabled, Fn<void()> fn) {
-    Node* n = ui.el(Tag::Button, kIconButton, ui.icon("", icon))->aria("label", label)->tab_index(-1)->on_click(fn);
+  auto button = [&](IconId ic, Str label, bool enabled, Fn<void()> fn) {
+    Node* n = el(Tag::Button, kIconButton, icon("", ic))->aria("label", label)->tab_index(-1)->on_click(fn);
     if (!enabled) n->disabled();
     return n;
   };
-  auto toggle = [&](IconId icon, Str label, bool on, Fn<void()> fn) {
-    return ui.el(Tag::Button, kToggleButton, ui.icon("", icon))
+  auto toggle = [&](IconId ic, Str label, bool on, Fn<void()> fn) {
+    return el(Tag::Button, kToggleButton, icon("", ic))
         ->aria("label", label)
         ->aria("pressed", on ? Str("true") : Str("false"))
         ->data("state", on ? Str("on") : Str("off"))
@@ -753,51 +753,51 @@ inline Node* Toolbar(Ui& ui) {
   };
   bool grid = m->settings.view == ViewMode::Grid, preview = m->settings.preview;
   bool newest = v && v->sort.by == fs::SortBy::Modified && v->sort.descending;
-  Node* divider = ui.div("mx-1 h-4 w-px shrink-0 bg-border");
-  Node* title = ui.div(
-      "flex h-7 min-w-0 items-center gap-2", ui.c(PathBar),
-      ui.el(Tag::Button,
-            "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-none bg-primary px-2.5 text-xs font-semibold "
-            "text-primary-foreground outline-none transition-colors "
-            "hover:bg-[color-mix(in_srgb,var(--primary),black_10%)] active:bg-[color-mix(in_srgb,var(--primary),black_20%)] "
-            "focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-3.5",
-            ui.icon("", icons::FolderPlus), "New folder")
+  Node* divider = div("mx-1 h-4 w-px shrink-0 bg-border");
+  Node* title = div(
+      "flex h-7 min-w-0 items-center gap-2", component(PathBar),
+      el(Tag::Button,
+         "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-none bg-primary px-2.5 text-xs font-semibold "
+         "text-primary-foreground outline-none transition-colors "
+         "hover:bg-[color-mix(in_srgb,var(--primary),black_10%)] active:bg-[color-mix(in_srgb,var(--primary),black_20%)] "
+         "focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-3.5",
+         icon("", icons::FolderPlus), "New folder")
           ->attr("title", "New folder (Ctrl+Shift+N)")
           ->tab_index(-1)
           ->on_click([m] { new_folder(m); }));
   Node* navigation =
-      ui.div("flex h-7 min-w-0 flex-1 basis-52 items-center gap-0.5", button(icons::ArrowLeft, "Back", back, [m] { go_back(m); }),
-             button(icons::ArrowRight, "Forward", fwd, [m] { go_forward(m); }),
-             button(icons::ArrowUp, "Up", up, [m] { go_up(m); }), divider, ui.c(FilterBox));
+      div("flex h-7 min-w-0 flex-1 basis-52 items-center gap-0.5", button(icons::ArrowLeft, "Back", back, [m] { go_back(m); }),
+          button(icons::ArrowRight, "Forward", fwd, [m] { go_forward(m); }),
+          button(icons::ArrowUp, "Up", up, [m] { go_up(m); }), divider, component(FilterBox));
   Node* actions =
-      ui.div("ml-auto flex h-7 shrink-0 items-center gap-0.5",
-             toggle(icons::Clock, "Newest first", newest, [m] {
-               auto sort = active_sort(m);
-               bool on = sort.by == fs::SortBy::Modified && sort.descending;
-               set_sort(m, on ? fs::SortBy::Name : fs::SortBy::Modified, !on);
-             })->attr("title", "Newest first"),
-             ui.c(SortButton), ui.div("mx-1 h-4 w-px shrink-0 bg-border"),
-             ui.div(kToolbarToggleGroup,
-                    toggle(icons::LayoutGrid, "Grid view", grid, [m] { set_view_mode(m, ViewMode::Grid); }),
-                    toggle(icons::List, "List view", !grid, [m] { set_view_mode(m, ViewMode::List); }))
-                 ->role("group")
-                 ->aria("label", "View"),
-             ui.div("w-1 shrink-0"),
-             ui.div(kToolbarToggleGroup,
-                    toggle(icons::PanelRight, "Preview pane", preview, [m] { set_preview(m, !m->settings.preview); })),
-             button(icons::RefreshCw, "Refresh", v != nullptr, [m] { refresh(m); }));
-  Node* tools = ui.div("flex min-w-0 flex-wrap items-center gap-1", navigation, actions)->role("toolbar");
-  return ui.el(Tag::Header, "flex shrink-0 flex-col gap-1.5 border-b px-3 pt-2.5 pb-2 lg:px-5", title, tools);
+      div("ml-auto flex h-7 shrink-0 items-center gap-0.5",
+          toggle(icons::Clock, "Newest first", newest, [m] {
+            auto sort = active_sort(m);
+            bool on = sort.by == fs::SortBy::Modified && sort.descending;
+            set_sort(m, on ? fs::SortBy::Name : fs::SortBy::Modified, !on);
+          })->attr("title", "Newest first"),
+          component(SortButton), div("mx-1 h-4 w-px shrink-0 bg-border"),
+          div(kToolbarToggleGroup,
+              toggle(icons::LayoutGrid, "Grid view", grid, [m] { set_view_mode(m, ViewMode::Grid); }),
+              toggle(icons::List, "List view", !grid, [m] { set_view_mode(m, ViewMode::List); }))
+              ->role("group")
+              ->aria("label", "View"),
+          div("w-1 shrink-0"),
+          div(kToolbarToggleGroup,
+              toggle(icons::PanelRight, "Preview pane", preview, [m] { set_preview(m, !m->settings.preview); })),
+          button(icons::RefreshCw, "Refresh", v != nullptr, [m] { refresh(m); }));
+  Node* tools = div("flex min-w-0 flex-wrap items-center gap-1", navigation, actions)->role("toolbar");
+  return el(Tag::Header, "flex shrink-0 flex-col gap-1.5 border-b px-3 pt-2.5 pb-2 lg:px-5", title, tools);
 }
 
 
 // ---------------------------------------------------------------------------------------------
 // Operations in flight (copy, move, delete...) with their progress, and the ones that failed.
 
-inline Node* OpsPanel(Ui& ui) {
-  Model* m = use_model(ui, ChangedOps);
+inline Node* OpsPanel() {
+  Model* m = use_model(ChangedOps);
   if (!m->ops.len) return nullptr;
-  Node** items = ui.alloc<Node*>(m->ops.len);
+  Node** items = alloc<Node*>(m->ops.len);
   for (u32 i = 0; i < m->ops.len; i++) {
     OpRecord* r = m->ops[i];
     u32 id = r->id;
@@ -811,45 +811,45 @@ inline Node* OpsPanel(Ui& ui) {
     if (r->done) {
       Str why = fs::error_text(r->error);
       detail = r->error_path.len()
-                   ? ui.fmt("Failed: %.*s (%.*s)", (int)fs::path_name(r->error_path.str()).len(),
-                            fs::path_name(r->error_path.str()).ptr, (int)why.len(), why.ptr)
-                   : ui.fmt("Failed: %.*s", (int)why.len(), why.ptr);
+                   ? fmt("Failed: %.*s (%.*s)", (int)fs::path_name(r->error_path.str()).len(),
+                         fs::path_name(r->error_path.str()).ptr, (int)why.len(), why.ptr)
+                   : fmt("Failed: %.*s", (int)why.len(), why.ptr);
     } else if (r->waiting_for) {
       detail = r->current.str();
     } else if (r->scanning) {
-      detail = ui.fmt("Counting... %u items", r->items_total);
+      detail = fmt("Counting... %u items", r->items_total);
     } else if (!known_total) {
       detail = "Starting...";
     } else {
       Str done = format_size(scratch(), r->bytes_done), total = format_size(scratch(), r->bytes_total);
-      detail = ui.fmt("%u of %u items, %.*s of %.*s", r->items_done, r->items_total, (int)done.len(), done.ptr, (int)total.len(),
-                      total.ptr);
+      detail = fmt("%u of %u items, %.*s of %.*s", r->items_done, r->items_total, (int)done.len(), done.ptr, (int)total.len(),
+                   total.ptr);
     }
     Node* progress = nullptr;
     if (!r->done) {
-      progress = ui.div("relative h-1.5 w-full overflow-hidden bg-primary/15",
-                        ui.div("h-full w-(--progress) bg-primary transition-[width]")
-                            ->var("--progress", ui.fmt("%.1f%%", frac * 100.0)))
+      progress = div("relative h-1.5 w-full overflow-hidden bg-primary/15",
+                     div("h-full w-(--progress) bg-primary transition-[width]")
+                         ->var("--progress", fmt("%.1f%%", frac * 100.0)))
                      ->role("progressbar");
-      if (known_total) progress->aria("valuenow", ui.fmt("%d", (int)(frac * 100.0)));
+      if (known_total) progress->aria("valuenow", fmt("%d", (int)(frac * 100.0)));
     }
     items[i] =
-        ui.div("flex items-center gap-3",
-               ui.div("flex min-w-0 flex-1 flex-col gap-1",
-                      ui.div("flex items-baseline gap-2", ui.text("truncate text-xs font-medium", r->title.str()),
-                             ui.text("ml-auto shrink-0 text-xs text-muted-foreground tabular-nums", detail)),
-                      progress),
-               ui.el(Tag::Button, kIconButton, ui.icon("", icons::X))
-                   ->aria("label", r->done ? Str("Dismiss") : Str("Cancel"))
-                   ->on_click([m, id] {
-                     OpRecord* rec = find_op(m, id);
-                     if (rec && rec->done) dismiss_op(m, id);
-                     else cancel_op(m, id);
-                   }))
+        div("flex items-center gap-3",
+            div("flex min-w-0 flex-1 flex-col gap-1",
+                div("flex items-baseline gap-2", txt("truncate text-xs font-medium", r->title.str()),
+                    txt("ml-auto shrink-0 text-xs text-muted-foreground tabular-nums", detail)),
+                progress),
+            el(Tag::Button, kIconButton, icon("", icons::X))
+                ->aria("label", r->done ? Str("Dismiss") : Str("Cancel"))
+                ->on_click([m, id] {
+                  OpRecord* rec = find_op(m, id);
+                  if (rec && rec->done) dismiss_op(m, id);
+                  else cancel_op(m, id);
+                }))
             ->key((u64)id)
             ->test_id("op");
   }
-  return ui.div("flex max-h-48 shrink-0 flex-col gap-1.5 overflow-y-auto border-t bg-card px-4 py-1.5", Slice<Node*>(items, m->ops.len))
+  return div("flex max-h-48 shrink-0 flex-col gap-1.5 overflow-y-auto border-t bg-card px-4 py-1.5", Slice<Node*>(items, m->ops.len))
       ->role("region")
       ->aria("label", "Operations");
 }
@@ -859,12 +859,12 @@ inline Node* OpsPanel(Ui& ui) {
 
 constexpr f64 kNoticeDismissMs = 4000.0;
 
-inline Node* StatusBar(Ui& ui) {
-  Model* m = use_model(ui, ChangedRows | ChangedSelection | ChangedStatus | ChangedVolumes | ChangedTabs | ChangedNav);
+inline Node* StatusBar() {
+  Model* m = use_model(ChangedRows | ChangedSelection | ChangedStatus | ChangedVolumes | ChangedTabs | ChangedNav);
   u64 seq = m->status_seq;
   bool notice = m->status.len() > 0 && !m->status_error;
-  Ui* u = &ui;
-  ui.use_effect(
+  Ui* u = &current_ui();
+  use_effect(
       [m, u, seq, notice]() -> Fn<void()> {
         if (!notice) return nullptr;
         TimerId tid = u->set_timeout(
@@ -881,15 +881,15 @@ inline Node* StatusBar(Ui& ui) {
   if (v) {
     u32 n = v->count();
     if (m->filter.len() && v->unfiltered != n)
-      items = ui.fmt("%.*s of %.*s items", (int)format_count(scratch(), n).len(), format_count(scratch(), n).ptr,
-                     (int)format_count(scratch(), v->unfiltered).len(), format_count(scratch(), v->unfiltered).ptr);
+      items = fmt("%.*s of %.*s items", (int)format_count(scratch(), n).len(), format_count(scratch(), n).ptr,
+                  (int)format_count(scratch(), v->unfiltered).len(), format_count(scratch(), v->unfiltered).ptr);
     else
-      items = ui.fmt("%.*s item%s", (int)format_count(scratch(), n).len(), format_count(scratch(), n).ptr, n == 1 ? "" : "s");
+      items = fmt("%.*s item%s", (int)format_count(scratch(), n).len(), format_count(scratch(), n).ptr, n == 1 ? "" : "s");
     if (v->selection.count) {
       Str size = format_size(scratch(), v->selection.bytes);
       selection = v->selection.count == v->selection.folders
-                      ? ui.fmt("%u selected", v->selection.count)
-                      : ui.fmt("%u selected, %.*s", v->selection.count, (int)size.len(), size.ptr);
+                      ? fmt("%u selected", v->selection.count)
+                      : fmt("%u selected, %.*s", v->selection.count, (int)size.len(), size.ptr);
     }
     // The volume holding the folder: the longest root that starts its path.
     const VolumeInfo* best = nullptr;
@@ -908,33 +908,33 @@ inline Node* StatusBar(Ui& ui) {
     }
     if (best && best->total) {
       Str f = format_size(scratch(), best->free);
-      space = ui.fmt("%.*s free", (int)f.len(), f.ptr);
+      space = fmt("%.*s free", (int)f.len(), f.ptr);
     }
-    if (v->t_done) timing = ui.fmt("listed in %.0f ms", (f64)(v->t_done - v->t_start) * 1e-6);
+    if (v->t_done) timing = fmt("listed in %.0f ms", (f64)(v->t_done - v->t_start) * 1e-6);
   }
   Node* status_node = nullptr;
   if (m->status.len()) {
     if (m->status_error) {
-      status_node = ui.div(
+      status_node = div(
           "flex min-w-0 items-center gap-1",
-          ui.text("truncate text-destructive", m->status.str())->test_id("status-text"),
-          ui.el(Tag::Button,
-                "inline-flex size-4 shrink-0 items-center justify-center rounded-none text-destructive/75 "
-                "outline-none transition-colors hover:bg-destructive/15 hover:text-destructive "
-                "focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-3",
-                ui.icon("", icons::X))
+          txt("truncate text-destructive", m->status.str())->test_id("status-text"),
+          el(Tag::Button,
+             "inline-flex size-4 shrink-0 items-center justify-center rounded-none text-destructive/75 "
+             "outline-none transition-colors hover:bg-destructive/15 hover:text-destructive "
+             "focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-3",
+             icon("", icons::X))
               ->aria("label", "Dismiss error")
               ->tab_index(-1)
               ->test_id("status-dismiss")
               ->on_click([m] { clear_status(m); }));
     } else {
-      status_node = ui.text("truncate text-foreground", m->status.str())->test_id("status-text");
+      status_node = txt("truncate text-foreground", m->status.str())->test_id("status-text");
     }
   }
-  return ui.div("flex h-6 shrink-0 items-center gap-3 border-t bg-background px-4 text-xs text-muted-foreground",
-                ui.text("tabular-nums", items), selection.len() ? ui.text("tabular-nums", selection) : nullptr, status_node,
-                ui.div("flex-1"), timing.len() ? ui.text("tabular-nums", timing) : nullptr,
-                space.len() ? ui.text("tabular-nums", space) : nullptr)
+  return div("flex h-6 shrink-0 items-center gap-3 border-t bg-background px-4 text-xs text-muted-foreground",
+             txt("tabular-nums", items), selection.len() ? txt("tabular-nums", selection) : nullptr, status_node,
+             div("flex-1"), timing.len() ? txt("tabular-nums", timing) : nullptr,
+             space.len() ? txt("tabular-nums", space) : nullptr)
       ->role("status")
       ->test_id("status-bar");
 }

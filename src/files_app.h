@@ -92,11 +92,11 @@ inline void window_key(Model* m, Document* doc, const PaletteProps& palette, Eve
 constexpr Str kAppRoot =
     "flex h-screen flex-col overflow-hidden bg-background text-sm text-foreground select-none [--radius:0px]";
 
-inline Node* FilesApp(Ui& ui, const FilesAppProps& p) {
+inline Node* FilesApp(const FilesAppProps& p) {
   Model* m = p.m;
-  Document* doc = ui.document();
-  PaletteProps palette = use_palette(ui, m);
-  ui.use_effect([m, doc, palette] {
+  Document* doc = document();
+  PaletteProps palette = use_palette(m);
+  use_effect([m, doc, palette] {
     u32 keys =
         add_document_listener(doc, EventType::KeyDown, [m, doc, palette](Event& e) { window_key(m, doc, palette, e); });
     // Dismiss status bar messages on any subsequent click outside the status bar. Capture phase
@@ -126,17 +126,17 @@ inline Node* FilesApp(Ui& ui, const FilesAppProps& p) {
       remove_document_listener(doc, buttons);
     };
   });
-  return ui.provide(kAppCtx, AppCtx{p.m, p.rt, p.window, p.link},
-                    ui.div(kAppRoot, ui.c(TabBar),
-                           ui.div("flex min-h-0 flex-1", ui.c(Sidebar),
-                                  ui.el(Tag::Main, "flex min-w-0 flex-1 flex-col bg-background", ui.c(Toolbar),
-                                        ui.div("flex min-h-0 flex-1",
-                                               ui.div("flex min-w-0 flex-1 flex-col", ui.c(FolderBody), ui.c(OpsPanel)),
-                                               ui.c(PreviewPane)),
-                                        ui.c(StatusBar))),
-                           ui.c(ContextMenu), ui.c(Dialogs),
-                           palette.open.get() ? ui.c(PaletteDialog, palette) : nullptr)
-                        ->test_id("files-app"));
+  return provide(kAppCtx, AppCtx{p.m, p.rt, p.window, p.link},
+                 div(kAppRoot, component(TabBar),
+                     div("flex min-h-0 flex-1", component(Sidebar),
+                         el(Tag::Main, "flex min-w-0 flex-1 flex-col bg-background", component(Toolbar),
+                            div("flex min-h-0 flex-1",
+                                div("flex min-w-0 flex-1 flex-col", component(FolderBody), component(OpsPanel)),
+                                component(PreviewPane)),
+                            component(StatusBar))),
+                     component(ContextMenu), component(Dialogs),
+                     palette.open.get() ? component(PaletteDialog, palette) : nullptr)
+                     ->test_id("files-app"));
 }
 
 }  // namespace files

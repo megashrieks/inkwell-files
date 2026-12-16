@@ -22,13 +22,12 @@ jobs:
           $sha = (Get-Content -LiteralPath INKWELL_REV -Raw).Trim()
           if ($sha -notmatch '^[0-9a-f]{40}$') { throw "Invalid INKWELL_REV: $sha" }
           "sha=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-      - name: Checkout private Inkwell dependency
+      - name: Checkout Inkwell
         uses: actions/checkout@v5
         with:
           repository: megashrieks/inkwell
           ref: ${{ steps.rev.outputs.sha }}
           path: deps/inkwell
-          ssh-key: ${{ secrets.INKWELL_DEPLOY_KEY }}
       - name: Cache LLVM 23.1.7
         id: cache-llvm
         uses: actions/cache@v4
@@ -87,13 +86,12 @@ jobs:
         run: |
           sha=$(tr -d '\r\n' < INKWELL_REV)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      - name: Checkout private Inkwell dependency
+      - name: Checkout Inkwell
         uses: actions/checkout@v5
         with:
           repository: megashrieks/inkwell
           ref: ${{ steps.rev.outputs.sha }}
           path: deps/inkwell
-          ssh-key: ${{ secrets.INKWELL_DEPLOY_KEY }}
       - name: Install clang 23 and X11/GL/Xvfb dependencies
         run: |
           wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
@@ -121,13 +119,12 @@ jobs:
         run: |
           sha=$(tr -d '\r\n' < INKWELL_REV)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      - name: Checkout private Inkwell dependency
+      - name: Checkout Inkwell
         uses: actions/checkout@v5
         with:
           repository: megashrieks/inkwell
           ref: ${{ steps.rev.outputs.sha }}
           path: deps/inkwell
-          ssh-key: ${{ secrets.INKWELL_DEPLOY_KEY }}
       - name: Cache LLVM 23.1.5 (macOS ARM64)
         id: cache-llvm
         uses: actions/cache@v4

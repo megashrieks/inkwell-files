@@ -36,11 +36,11 @@ struct AppCtx {
 inline const Context<AppCtx> kAppCtx{};
 
 // The model, and a render of the calling component whenever the model notifies one of bits.
-inline Model* use_model(Ui& ui, u32 bits, Site site = Site()) {
-  HookScope scope(ui, site);
-  Model* m = ui.use_context(kAppCtx).m;
-  StateHandle<u32> tick = ui.use_state(0u);
-  ui.use_effect(
+inline Model* use_model(u32 bits, Site site = Site()) {
+  HookScope scope(site);
+  Model* m = use_context(kAppCtx).m;
+  StateHandle<u32> tick = use_state(0u);
+  use_effect(
       [m, tick, bits] {
         u32 id = subscribe(m, bits, [tick] { tick.set(tick.get() + 1); });
         return [m, id] { unsubscribe(m, id); };
@@ -161,23 +161,23 @@ inline Recency recency_now() {
 }
 
 // "Today 14:05", "Yesterday 09:12", "Mon 18:40", "Mar 4", "Mar 4, 2023".
-inline Str short_time(Ui& ui, i64 unix_ns, const Recency& rc) {
+inline Str short_time(i64 unix_ns, const Recency& rc) {
   if (!unix_ns) return {};
   static const char* const kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
   static const char* const kDays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
   fs::LocalTime t = fs::local_time(unix_ns);
-  if (unix_ns >= rc.today) return ui.fmt("Today %02u:%02u", t.hour, t.minute);
-  if (unix_ns >= rc.yesterday) return ui.fmt("Yesterday %02u:%02u", t.hour, t.minute);
-  if (unix_ns >= rc.week) return ui.fmt("%s %02u:%02u", kDays[t.weekday % 7], t.hour, t.minute);
+  if (unix_ns >= rc.today) return fmt("Today %02u:%02u", t.hour, t.minute);
+  if (unix_ns >= rc.yesterday) return fmt("Yesterday %02u:%02u", t.hour, t.minute);
+  if (unix_ns >= rc.week) return fmt("%s %02u:%02u", kDays[t.weekday % 7], t.hour, t.minute);
   fs::LocalTime n = fs::local_time(rc.now);
   const char* mon = kMonths[(t.month + 11) % 12];
-  if (t.year == n.year) return ui.fmt("%s %u", mon, t.day);
-  return ui.fmt("%s %u, %d", mon, t.day, t.year);
+  if (t.year == n.year) return fmt("%s %u", mon, t.day);
+  return fmt("%s %u, %d", mon, t.day, t.year);
 }
 
 // "Documents\Projects" for a folder under the Documents place: the deepest place's name and the
 // rest of the path, or the path itself outside every place.
-inline Str place_relative(Ui& ui, const Array<Place>& places, Str path) {
+inline Str place_relative(const Array<Place>& places, Str path) {
   const Place* best = nullptr;
   for (const Place& p : places) {
     Str pp = p.path.str();
@@ -190,8 +190,8 @@ inline Str place_relative(Ui& ui, const Array<Place>& places, Str path) {
   usize skip = best->path.str().len();
   Str name = best->name.str(), rest = Str(path.ptr + skip, path.len() - skip);
   if (rest.len() && rest[0] != '\\' && rest[0] != '/')
-    return ui.fmt("%.*s%c%.*s", (int)name.len(), name.ptr, fs::kSeparator, (int)rest.len(), rest.ptr);
-  return ui.fmt("%.*s%.*s", (int)name.len(), name.ptr, (int)rest.len(), rest.ptr);
+    return fmt("%.*s%c%.*s", (int)name.len(), name.ptr, fs::kSeparator, (int)rest.len(), rest.ptr);
+  return fmt("%.*s%.*s", (int)name.len(), name.ptr, (int)rest.len(), rest.ptr);
 }
 
 inline IconId volume_icon(const VolumeInfo& v) {
@@ -217,9 +217,9 @@ inline IconId place_icon(fs::PlaceKind k) {
 }
 
 // A copy of what formatting put in scratch, in the render region.
-template<typename F> Str render_str(Ui& ui, F&& f) {
+template<typename F> Str render_str(F&& f) {
   ArenaScope scope(scratch());
-  return ui.str(f(scratch()));
+  return str(f(scratch()));
 }
 
 inline bool is_text_control(const Element* el) { return el && (el->tag == Tag::Input || el->tag == Tag::TextArea); }

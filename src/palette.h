@@ -411,10 +411,10 @@ inline bool palette_shortcut(const Event& e) {
 
 // The undo command's label ("Undo move"), empty with nothing to undo. A state of its own that
 // follows the operations, so their progress renders nothing else.
-inline Str palette_use_undo(Ui& ui, Model* m, Site site = Site()) {
-  HookScope scope(ui, site);
-  StateHandle<Str> label = ui.use_state(can_undo(m) ? undo_label(m) : Str());
-  ui.use_effect([m, label] {
+inline Str palette_use_undo(Model* m, Site site = Site()) {
+  HookScope scope(site);
+  StateHandle<Str> label = use_state(can_undo(m) ? undo_label(m) : Str());
+  use_effect([m, label] {
     u64 id = subscribe(m, ChangedOps, [m, label] { label.set(can_undo(m) ? undo_label(m) : Str()); });
     return [m, id] { unsubscribe(m, (u32)id); };
   });
@@ -454,19 +454,19 @@ inline bool palette_copy_key(const Event& e) {
   if constexpr (kPaletteMac) return false;
   else return (e.key == Key::Insert && ctrl && !shift) || (e.key == Key::Delete && shift && !ctrl);
 }
-inline PalettePaste palette_use_paste(Ui& ui, Model* m, Site site = Site()) {
-  HookScope scope(ui, site);
-  StateHandle<PaletteClip> clip = ui.use_state_with([m] { return palette_clip_read(m); });
-  StateHandle<u64> copies = ui.use_state((u64)0);
-  Ref<bool> away = ui.use_ref(false);
-  ui.use_effect([m, clip] {
+inline PalettePaste palette_use_paste(Model* m, Site site = Site()) {
+  HookScope scope(site);
+  StateHandle<PaletteClip> clip = use_state_with([m] { return palette_clip_read(m); });
+  StateHandle<u64> copies = use_state((u64)0);
+  Ref<bool> away = use_ref(false);
+  use_effect([m, clip] {
     u64 id = subscribe(m, ChangedOps, [m, clip] {
       if (m->host.clipboard_change_count && m->host.clipboard_change_count() != clip.get().seq)
         clip.set(palette_clip_read(m));
     });
     return [m, id] { unsubscribe(m, (u32)id); };
   });
-  ui.use_effect(
+  use_effect(
       [m, clip, n = copies.get()] {
         if (n && (!m->host.clipboard_change_count || m->host.clipboard_change_count() != clip.get().seq))
           clip.set(palette_clip_read(m));
@@ -493,7 +493,7 @@ constexpr Str kPaletteBox =
 
 // Folders of the same name show where they are, searched with it: "Work (Client)", or the whole
 // parent path when the parents' names are the same too.
-inline void palette_disambiguate(Ui& ui, CommandItem* items, PaletteTarget* targets, u32 first, u32 end) {
+inline void palette_disambiguate(CommandItem* items, PaletteTarget* targets, u32 first, u32 end) {
   for (u32 k = first; k < end; k++) {
     Str name = palette_folder_name(targets[k].path), parent = fs::path_parent(targets[k].path);
     Str above = palette_folder_name(parent);
@@ -506,15 +506,15 @@ inline void palette_disambiguate(Ui& ui, CommandItem* items, PaletteTarget* targ
     if (!twin || !parent.len()) continue;
     Str where = cousin || !above.len() ? parent : above;
     targets[k].label = items[k].label =
-        ui.fmt("%.*s (%.*s)", (int)name.len(), name.ptr, (int)where.len(), where.ptr);
+        fmt("%.*s (%.*s)", (int)name.len(), name.ptr, (int)where.len(), where.ptr);
   }
 }
 
-inline Node* PaletteDialog(Ui& ui, const PaletteProps& p) {
-  Model* m = use_model(ui, ChangedSettings | ChangedTabs | ChangedTabOrder | ChangedNav | ChangedRows |
-                               ChangedSelection | ChangedPlaces | ChangedBookmarks);
-  Str undo_text = palette_use_undo(ui, m);
-  PalettePaste paste = palette_use_paste(ui, m);
+inline Node* PaletteDialog(const PaletteProps& p) {
+  Model* m = use_model(ChangedSettings | ChangedTabs | ChangedTabOrder | ChangedNav | ChangedRows |
+                       ChangedSelection | ChangedPlaces | ChangedBookmarks);
+  Str undo_text = palette_use_undo(m);
+  PalettePaste paste = palette_use_paste(m);
   Tab* t = active_tab(m);
   FolderView* v = active_view(m);
   bool row = v && v->cursor != kNoRow && v->cursor < v->count();
@@ -523,8 +523,8 @@ inline Node* PaletteDialog(Ui& ui, const PaletteProps& p) {
   u32 tabs = m->tabs.len;
   constexpr u32 kRecent = 4;
   u32 cap = (u32)IW_COUNT(kPaletteCommands) + m->places.len + m->bookmarks.len + kRecent;
-  CommandItem* items = ui.alloc<CommandItem>(cap);
-  PaletteTarget* targets = ui.alloc<PaletteTarget>(cap);
+  CommandItem* items = alloc<CommandItem>(cap);
+  PaletteTarget* targets = alloc<PaletteTarget>(cap);
   u32 n = 0;
   for (u32 ci = 0; ci < IW_COUNT(kPaletteCommands); ci++) {
     const PaletteCommand& c = kPaletteCommands[ci];
@@ -594,8 +594,8 @@ inline Node* PaletteDialog(Ui& ui, const PaletteProps& p) {
   for (const Place& place : m->places) {
     Str path = place.path.str();
     if (!path.len()) continue;
-    path = ui.str(path);
-    Str name = place.name.len() ? ui.str(place.name.str()) : path;
+    path = str(path);
+    Str name = place.name.len() ? str(place.name.str()) : path;
     items[n] = {name, "Pinned"};
     targets[n] = {PaletteAct::Place, 0, path, name};
     n++;
@@ -605,13 +605,13 @@ inline Node* PaletteDialog(Ui& ui, const PaletteProps& p) {
     for (const String& bm : m->bookmarks) {
       Str path = bm.str();
       if (!path.len()) continue;
-      path = ui.str(path);
+      path = str(path);
       Str name = palette_folder_name(path);
       items[n] = {name, "Bookmarks"};
       targets[n] = {PaletteAct::Place, 0, path, name};
       n++;
     }
-    palette_disambiguate(ui, items, targets, first, n);
+    palette_disambiguate(items, targets, first, n);
   }
   if (t) {
     Str here = tab_path(t);
@@ -621,32 +621,32 @@ inline Node* PaletteDialog(Ui& ui, const PaletteProps& p) {
       bool seen = !path.len() || same_path(path, here);
       for (u32 k = first; k < n && !seen; k++) seen = same_path(targets[k].path, path);
       if (seen) continue;
-      path = ui.str(path);
+      path = str(path);
       Str name = palette_folder_name(path);
       items[n] = {name, "Recent"};
       targets[n] = {PaletteAct::Place, 0, path, name};
       n++;
     }
-    palette_disambiguate(ui, items, targets, first, n);
+    palette_disambiguate(items, targets, first, n);
   }
-  Node* command = Command(ui, {.items = {items, n},
-                               .placeholder = "Search commands and places",
-                               .empty = "No matching commands or places",
-                               .on_select = [m, open = p.open, run = p.run, targets](u32 i) {
-                                 PaletteRun* r = run.ptr();
-                                 if (!r || !open.alive() || !open.get()) return;
-                                 const PaletteTarget& to = targets[i];
-                                 r->act = to.act;
-                                 r->arg = to.arg;
-                                 r->place.clear();
-                                 r->place.append(to.path);
-                                 r->label.clear();
-                                 r->label.append(to.label);
-                                 r->scope = palette_scope(m, to.act);
-                                 open.set(false);
-                               },
-                               .rank = palette_rank});
-  Node* box = ui.div(kPaletteBox, command)
+  Node* command = Command({.items = {items, n},
+                           .placeholder = "Search commands and places",
+                           .empty = "No matching commands or places",
+                           .on_select = [m, open = p.open, run = p.run, targets](u32 i) {
+                             PaletteRun* r = run.ptr();
+                             if (!r || !open.alive() || !open.get()) return;
+                             const PaletteTarget& to = targets[i];
+                             r->act = to.act;
+                             r->arg = to.arg;
+                             r->place.clear();
+                             r->place.append(to.path);
+                             r->label.clear();
+                             r->label.append(to.label);
+                             r->scope = palette_scope(m, to.act);
+                             open.set(false);
+                           },
+                           .rank = palette_rank});
+  Node* box = div(kPaletteBox, command)
                   ->role("dialog")
                   ->aria("label", "Command palette")
                   ->data("slot", "command-palette")
@@ -654,8 +654,7 @@ inline Node* PaletteDialog(Ui& ui, const PaletteProps& p) {
                   ->on(EventType::FocusOut, paste.on_event)
                   ->on(EventType::FocusIn, paste.on_event)
                   ->on(EventType::KeyDown, paste.on_event);
-  return ov::Modal(ui,
-                   {.backdrop = "fixed inset-0 z-50 bg-black/40",
+  return ov::Modal({.backdrop = "fixed inset-0 z-50 bg-black/40",
                     .backdrop_slot = "command-palette-overlay",
                     .portal = {.slot = "command-palette-portal"},
                     .layer = {.on_escape_key_down =
@@ -691,12 +690,12 @@ inline void palette_cancelled(Model* m, const PaletteRun& job) {
 // runs the option chosen once the palette has closed, so what the command focuses (an inline
 // rename, the address field, the filter) keeps the focus, and only if what it acts on is what it
 // was when chosen.
-inline PaletteProps use_palette(Ui& ui, Model* m, Site site = Site()) {
-  HookScope scope(ui, site);
-  StateHandle<bool> open = ui.use_state(false);
-  Ref<PaletteRun> run = ui.use_ref(PaletteRun{});
+inline PaletteProps use_palette(Model* m, Site site = Site()) {
+  HookScope scope(site);
+  StateHandle<bool> open = use_state(false);
+  Ref<PaletteRun> run = use_ref(PaletteRun{});
   bool is_open = open.get();
-  ui.use_effect(
+  use_effect(
       [m, run, closed = !is_open] {
         PaletteRun* r = run.ptr();
         if (!closed || !r) return;
